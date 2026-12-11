@@ -7334,6 +7334,27 @@ export default function App() {
     if (twDesc) twDesc.setAttribute("content", currentSeo.desc);
   }, [activePage]);
 
+  // Track subsequent SPA route transitions in Google tag (initial load is handled by index.html)
+  const isInitialGtagLoad = useRef(true);
+  useEffect(() => {
+    if (isInitialGtagLoad.current) {
+      isInitialGtagLoad.current = false;
+      return;
+    }
+    try {
+      const w = window as typeof window & {
+        gtag?: (...args: unknown[]) => void;
+      };
+      if (typeof w.gtag === "function") {
+        w.gtag("config", "AW-18622010963", {
+          page_location: window.location.href,
+          page_path: window.location.pathname + window.location.search,
+          page_title: document.title,
+        });
+      }
+    } catch {}
+  }, [activePage]);
+
   const navigateToPage = (page: Page) => {
     setActivePage(page);
     let path;
