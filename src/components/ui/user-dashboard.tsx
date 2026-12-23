@@ -12,6 +12,7 @@ import {
   Upload,
   Download,
   Plus,
+  Minus,
   Trash2,
   Eye,
   EyeOff,
@@ -37,6 +38,7 @@ import {
   Search,
   FileCheck2,
   CalendarDays,
+  Lock,
   FileSpreadsheet,
   Layers,
   Clock,
@@ -87,7 +89,6 @@ import { StockTicker } from "./stock-ticker";
 import { ScrollingAdBanner } from "./scrolling-ad-banner";
 import { MarketingStaffPortal } from "./marketing-staff-portal";
 import jsPDF from "jspdf";
-import html2canvas from "html2canvas";
 
 // ─────────────────────────────────────────────────────────────
 // INDIAN GST CONSTANTS & STATE CODES
@@ -139,6 +140,185 @@ export const getStateFromGSTIN = (gstin: string): string => {
 };
 
 // ─────────────────────────────────────────────────────────────
+// BILLING DATE HELPERS
+// ─────────────────────────────────────────────────────────────
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+const toIsoDateLocal = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+/** From date = 1st of the month, to date = last day of the month. */
+export const getMonthDateRange = (ref: Date = new Date()) => ({
+  from: toIsoDateLocal(new Date(ref.getFullYear(), ref.getMonth(), 1)),
+  to: toIsoDateLocal(new Date(ref.getFullYear(), ref.getMonth() + 1, 0))
+});
+
+/** "2026-01-31" -> "31 Jan 2026" */
+export const formatInvoiceDate = (iso?: string) => {
+  if (!iso) return "-";
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso.trim());
+  if (!m) return iso;
+  const monthIdx = Number(m[2]) - 1;
+  if (monthIdx < 0 || monthIdx > 11) return iso;
+  return `${m[3]} ${MONTH_NAMES[monthIdx]} ${m[1]}`;
+};
+
+export const formatBillingPeriod = (from?: string, to?: string) => {
+  if (!from && !to) return "";
+  return `${formatInvoiceDate(from)} to ${formatInvoiceDate(to)}`;
+};
+
+export const getDaysLeftInMonth = (ref: Date = new Date()) => {
+  const lastDay = new Date(ref.getFullYear(), ref.getMonth() + 1, 0).getDate();
+  return Math.max(0, lastDay - ref.getDate());
+};
+
+/** "2026-12-24" -> local Date(2026, 11, 24). Falls back when the text is not a date. */
+export const parseIsoDateLocal = (iso?: string, fallback: Date = new Date()) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec((iso || "").trim());
+  if (!m) return fallback;
+  const parsed = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return Number.isNaN(parsed.getTime()) ? fallback : parsed;
+};
+
+/** Add days to an ISO date (local time) and return the new ISO date. */
+export const addDaysToIsoDate = (iso: string, days: number) => {
+  const d = parseIsoDateLocal(iso);
+  return toIsoDateLocal(new Date(d.getFullYear(), d.getMonth(), d.getDate() + days));
+};
+
+export const getWeekdayLabel = (iso: string) => {
+  const d = parseIsoDateLocal(iso);
+  return ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][d.getDay()] || "";
+};
+
+export const getWeekdayShortLabel = (iso: string) => {
+  const d = parseIsoDateLocal(iso);
+  return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getDay()] || "";
+};
+
+/** Next GSTR-1 / GSTR-3B due date: 20th of this month, or 20th of next month after the 20th. */
+export const getNextFilingLabel = (ref: Date = new Date()) => {
+  const monthOffset = ref.getDate() <= 20 ? 0 : 1;
+  const due = new Date(ref.getFullYear(), ref.getMonth() + monthOffset, 20);
+  return `${due.getDate()}th ${MONTH_NAMES[due.getMonth()]}`;
+};
+
+/** Next TDS deposit due date: 7th of this month, or 7th of next month after the 7th. */
+export const getNextTdsLabel = (ref: Date = new Date()) => {
+  const monthOffset = ref.getDate() <= 7 ? 0 : 1;
+  const due = new Date(ref.getFullYear(), ref.getMonth() + monthOffset, 7);
+  return `${due.getDate()}th ${MONTH_NAMES[due.getMonth()]}`;
+};
+
+/** Month grid for the "locked" calendar boxes (week starts on Sunday). */
+export const getMonthCalendar = (ref: Date = new Date()) => {
+  const year = ref.getFullYear();
+  const month = ref.getMonth();
+  const firstWeekday = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const cells: Array<number | null> = [];
+  for (let i = 0; i < firstWeekday; i++) cells.push(null);
+  for (let d = 1; d <= daysInMonth; d++) cells.push(d);
+  while (cells.length % 7 !== 0) cells.push(null);
+  return { year, month, monthLabel: MONTH_NAMES[month], daysInMonth, firstWeekday, cells };
+};
+
+const WEEKDAY_LABELS = ["S", "M", "T", "W", "T", "F", "S"];
+
+/** Date tile in the old style: red month header on top, big day number below in a rounded white box. */
+const DayTile: React.FC<{ isoDate: string; isToday?: boolean }> = ({ isoDate, isToday = false }) => {
+  const d = parseIsoDateLocal(isoDate);
+  const month = (MONTH_NAMES[d.getMonth()] || "").toUpperCase();
+  const day = String(d.getDate()).padStart(2, "0");
+  return (
+    <div
+      title={`${getWeekdayLabel(isoDate)}, ${formatInvoiceDate(isoDate)}`}
+      aria-label={`${getWeekdayLabel(isoDate)}, ${formatInvoiceDate(isoDate)}${isToday ? " (today)" : ""}`}
+      className={`flex flex-col items-center justify-center rounded-[16px] sm:rounded-[18px] bg-white dark:bg-zinc-900 p-1.5 sm:p-2 shadow-xs transition-all select-none ${
+        isToday
+          ? "ring-2 ring-red-400 border border-red-300 dark:border-red-900/70 shadow-md"
+          : "ring-1 ring-slate-300 dark:ring-zinc-700"
+      }`}
+    >
+      <div className="w-[54px] sm:w-[62px] rounded-[11px] sm:rounded-[13px] overflow-hidden border border-slate-300 dark:border-zinc-700 bg-white">
+        <div className="bg-[#ef4444] text-white text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-center py-1 leading-none">
+          {month}
+        </div>
+        <div className="text-center text-[27px] sm:text-[31px] font-black text-[#0f172a] py-1 leading-none">
+          {day}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/** Locked month calendar box. Highlights one fixed day (the 1st or the last day of the month). */
+const EdgeCalendarBox: React.FC<{
+  isoDate: string;
+  title: string;
+  subtitle: string;
+}> = ({ isoDate, title, subtitle }) => {
+  const target = parseIsoDateLocal(isoDate);
+  const year = target.getFullYear();
+  const monthIdx = target.getMonth();
+  const dayNum = target.getDate();
+  const cal = getMonthCalendar(new Date(year, monthIdx, 1));
+  const todayIso = toIsoDateLocal(new Date());
+  return (
+    <div className="w-[168px] flex-shrink-0 bg-white dark:bg-zinc-900 rounded-xl border border-slate-200 dark:border-zinc-800 shadow-sm p-2.5">
+      <div className="flex items-start justify-between gap-2 mb-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="w-5 h-5 rounded-md bg-red-500 text-white flex items-center justify-center flex-shrink-0">
+            <Lock size={11} />
+          </span>
+          <div className="leading-tight min-w-0">
+            <p className="text-[11px] font-bold text-slate-900 dark:text-white truncate">{title}</p>
+            <p className="text-[9px] font-semibold text-slate-500 dark:text-zinc-400">{formatInvoiceDate(isoDate)}</p>
+          </div>
+        </div>
+        <span className="text-[8px] font-bold uppercase tracking-wider text-slate-400 bg-slate-100 dark:bg-zinc-800 px-1.5 py-0.5 rounded flex-shrink-0">
+          Locked
+        </span>
+      </div>
+
+      <div className="rounded-lg border border-slate-200 dark:border-zinc-800 overflow-hidden">
+        <div className="bg-slate-50 dark:bg-zinc-800/60 px-2 py-1 flex items-center justify-between">
+          <span className="text-[10px] font-bold text-slate-700 dark:text-zinc-200">{cal.monthLabel} {year}</span>
+          <span className="text-[8px] font-semibold text-slate-400">{cal.daysInMonth} days</span>
+        </div>
+        <div className="grid grid-cols-7 gap-0.5 px-1.5 pt-1.5 pb-1 text-center">
+          {WEEKDAY_LABELS.map((d, i) => (
+            <span key={`w${i}`} className="text-[8px] font-bold text-slate-400 leading-none pb-0.5">{d}</span>
+          ))}
+          {cal.cells.map((day, i) => {
+            if (day === null) return <span key={`e${i}`} className="text-[9px] py-1 leading-none" />;
+            const cellIso = `${year}-${String(monthIdx + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+            const isEdgeDay = day === dayNum;
+            const isToday = cellIso === todayIso;
+            return (
+              <span
+                key={`d${i}`}
+                className={`text-[9px] leading-none py-1 rounded font-semibold ${
+                  isEdgeDay
+                    ? "bg-red-500 text-white shadow-xs"
+                    : isToday
+                    ? "bg-slate-900 dark:bg-white text-white dark:text-slate-900"
+                    : "text-slate-500 dark:text-zinc-400"
+                }`}
+              >
+                {day}
+              </span>
+            );
+          })}
+        </div>
+      </div>
+      <p className="text-[9px] text-slate-400 mt-1.5 leading-tight">{subtitle}</p>
+    </div>
+  );
+};
+
+// ─────────────────────────────────────────────────────────────
 // DATA TYPES
 // ─────────────────────────────────────────────────────────────
 export interface CompanyProfile {
@@ -172,6 +352,7 @@ export interface CompanyProfile {
     upiId: string;
   };
   logo: string | null;
+  logoSize?: number;
   signature: string | null;
   defaultTerms: string;
   numberingConfig: {
@@ -268,6 +449,9 @@ export interface InvoiceRecord {
   invoiceDate: string;
   paymentTerms: "Due on Receipt" | "Net 15" | "Net 30" | "Net 45" | "Net 60";
   dueDate: string;
+  billingPeriodFrom?: string;
+  billingPeriodTo?: string;
+  pdfUrl?: string;
   poNumber?: string;
   reverseCharge: boolean;
   supplyType: "Intra-State (CGST + SGST)" | "Inter-State (IGST)";
@@ -308,6 +492,571 @@ export interface InvoiceRecord {
   terms?: string;
   date: string;
 }
+
+// ─────────────────────────────────────────────────────────────
+// INVOICE PDF BUILDER (REAL TEXT PDF, NOT A SCREENSHOT)
+// ─────────────────────────────────────────────────────────────
+export interface InvoicePdfData {
+  invoiceNumber: string;
+  invoiceDate: string;
+  dueDate: string;
+  billingPeriod?: string;
+  title?: string;
+  subtitle?: string;
+  customerName: string;
+  customerAddress: string;
+  customerGstin?: string;
+  customerPan?: string;
+  placeOfSupply: string;
+  supplyType: string;
+  reverseCharge: boolean;
+  poNumber?: string;
+  paymentTerms?: string;
+  shipToName?: string;
+  shipToAddress?: string;
+  items: Array<{
+    description: string;
+    hsnSac: string;
+    quantity: number;
+    price: number;
+    discount: number;
+    gstRate: number;
+    taxableAmount: number;
+    taxAmount: number;
+    total: number;
+  }>;
+  notes?: string;
+  terms?: string;
+  accentColor?: string;
+}
+
+const parseHexColor = (hex?: string): [number, number, number] | null => {
+  if (!hex) return null;
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return null;
+  const v = parseInt(m[1], 16);
+  return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+};
+
+export const invoiceRecordToPdfData = (inv: InvoiceRecord): InvoicePdfData => {
+  const items = (inv.items || []).map(it => {
+    const taxable = Number(it.taxableAmount) || 0;
+    const tax = (Number(it.cgstAmount) || 0) + (Number(it.sgstAmount) || 0) + (Number(it.igstAmount) || 0);
+    return {
+      description: it.description || "",
+      hsnSac: it.hsnSac || "",
+      quantity: Number(it.quantity) || 0,
+      price: Number(it.price) || 0,
+      discount: Number(it.discount) || 0,
+      gstRate: Number(it.gstRate) || 0,
+      taxableAmount: taxable,
+      taxAmount: tax,
+      total: Number(it.total) || taxable + tax
+    };
+  });
+  const periodFrom = inv.billingPeriodFrom || inv.invoiceDate;
+  const periodTo = inv.billingPeriodTo || inv.dueDate;
+  return {
+    invoiceNumber: inv.invoiceNumber,
+    invoiceDate: inv.invoiceDate,
+    dueDate: inv.dueDate,
+    billingPeriod: periodFrom && periodTo ? formatBillingPeriod(periodFrom, periodTo) : undefined,
+    customerName: inv.customer,
+    customerAddress: inv.billingAddress || "",
+    customerGstin: inv.clientGstin,
+    placeOfSupply: inv.placeOfSupply,
+    supplyType: inv.supplyType,
+    reverseCharge: !!inv.reverseCharge,
+    poNumber: inv.poNumber,
+    paymentTerms: inv.paymentTerms,
+    shipToName: inv.customer,
+    shipToAddress: inv.shippingAddress || inv.billingAddress || "",
+    items,
+    notes: inv.notes,
+    terms: inv.terms
+  };
+};
+
+export const LOGO_SIZE_DEFAULT = 96;
+export const LOGO_SIZE_MIN = 40;
+export const LOGO_SIZE_MAX = 200;
+export const LOGO_SIZE_STEP = 16;
+
+export const clampLogoSize = (value?: number | null) => {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return LOGO_SIZE_DEFAULT;
+  return Math.min(LOGO_SIZE_MAX, Math.max(LOGO_SIZE_MIN, Math.round(n)));
+};
+
+/** Load the company logo as a PNG/JPEG data URL so jsPDF can draw it (works for MinIO file URLs and data URLs). */
+const loadLogoImageDataUrl = async (src: string | null | undefined): Promise<string | null> => {
+  try {
+    if (!src) return null;
+    if (/^data:image\/(png|jpe?g);/i.test(src)) return src;
+    const res = await fetch(src);
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    const readAsDataUrl = (b: Blob) => new Promise<string | null>(resolve => {
+      const reader = new FileReader();
+      reader.onload = () => resolve((reader.result as string) || null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(b);
+    });
+    if (/^image\/(png|jpe?g)$/i.test(blob.type)) return readAsDataUrl(blob);
+    if (!blob.type.startsWith("image/")) return null;
+    // Other image types (webp / gif / svg): redraw as PNG on a canvas.
+    const objectUrl = URL.createObjectURL(blob);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error("Logo image could not be loaded"));
+        el.src = objectUrl;
+      });
+      const w = img.naturalWidth || 1;
+      const h = img.naturalHeight || 1;
+      const scale = Math.min(1, 1000 / Math.max(w, h));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(w * scale));
+      canvas.height = Math.max(1, Math.round(h * scale));
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL("image/png");
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+  } catch {
+    return null;
+  }
+};
+
+export const buildInvoicePdf = (data: InvoicePdfData, profile: CompanyProfile): jsPDF => {
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  const pageW = 210;
+  const pageH = 297;
+  const M = 12;
+  const W = pageW - M * 2;
+  const bottomLimit = pageH - 20;
+  const dark: [number, number, number] = [15, 23, 42];
+  const mid: [number, number, number] = [51, 65, 85];
+  const gray: [number, number, number] = [100, 116, 139];
+  const lineCol: [number, number, number] = [203, 213, 225];
+  const accent = parseHexColor(data.accentColor) || dark;
+  const lineH = (pt: number) => pt * 0.3528 * 1.25;
+  let y = M;
+
+  doc.setLineHeightFactor(1.25);
+
+  const money = (n: number) => `Rs. ${(Number(n) || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const num = (n: number) => (Number(n) || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const setColor = (c: [number, number, number]) => doc.setTextColor(c[0], c[1], c[2]);
+
+  const writeText = (
+    text: string,
+    x: number,
+    top: number,
+    width: number,
+    size: number,
+    style: "normal" | "bold" | "italic" = "normal",
+    align: "left" | "right" | "center" = "left",
+    color: [number, number, number] = dark
+  ) => {
+    doc.setFont("helvetica", style);
+    doc.setFontSize(size);
+    setColor(color);
+    const lines = doc.splitTextToSize(text || "-", width) as string[];
+    doc.text(lines, x, top, { align, baseline: "top" });
+    return lines.length * lineH(size);
+  };
+
+  // ---------- HEADER ----------
+  const leftW = 112;
+  const metaW = W - 120;
+  const metaX = M + W - metaW;
+  let leftY = y;
+
+  if (profile.logo && /^data:image\/(png|jpe?g);/i.test(profile.logo)) {
+    try {
+      const props = doc.getImageProperties(profile.logo);
+      const ratio = (props.width || 1) / (props.height || 1);
+      let logoH = Math.min(26, Math.max(8, (clampLogoSize(profile.logoSize) / LOGO_SIZE_DEFAULT) * 14));
+      let logoW = logoH * ratio;
+      const maxLogoW = 88;
+      if (logoW > maxLogoW) {
+        logoW = maxLogoW;
+        logoH = logoW / ratio;
+      }
+      doc.addImage(profile.logo, /^data:image\/jpe?g;/i.test(profile.logo) ? "JPEG" : "PNG", M, leftY, logoW, logoH);
+      leftY += logoH + 2;
+    } catch (err) {
+      // Skip the logo when the image cannot be read.
+    }
+  }
+
+  leftY += writeText((profile.legalName || "").toUpperCase(), M, leftY, leftW, 12, "bold") + 0.6;
+  if (profile.tradeName) {
+    leftY += writeText(profile.tradeName, M, leftY, leftW, 8, "italic", "left", gray) + 0.4;
+  }
+  const reg = profile.registeredAddress || { street: "", city: "", state: "", pinCode: "" };
+  const addressLine = [reg.street, `${reg.city}, ${reg.state} ${reg.pinCode}`.trim()].filter(Boolean).join(", ");
+  leftY += writeText(addressLine, M, leftY, leftW, 8, "normal", "left", mid) + 0.4;
+  leftY += writeText(`Mobile: ${profile.phone || "-"}   Email: ${profile.email || "-"}`, M, leftY, leftW, 8, "normal", "left", mid) + 0.4;
+  leftY += writeText(`GSTIN: ${profile.gstin || "-"}   PAN: ${profile.pan || "-"}`, M, leftY, leftW, 8, "bold", "left", mid);
+  if (profile.cinLlpin) {
+    leftY += 0.4 + writeText(`CIN: ${profile.cinLlpin}`, M, leftY + 0.4, leftW, 8, "normal", "left", mid);
+  }
+
+  let rightY = y;
+  rightY += writeText((data.title || "TAX INVOICE").toUpperCase(), M + W, rightY, metaW, 15, "bold", "right", accent) + 0.4;
+  rightY += writeText((data.subtitle || "ORIGINAL FOR RECIPIENT").toUpperCase(), M + W, rightY, metaW, 7, "bold", "right", gray) + 2;
+
+  const metaRows: Array<[string, string]> = [
+    ["Invoice No.", data.invoiceNumber || "-"],
+    ["Invoice Date", formatInvoiceDate(data.invoiceDate)],
+    ["Due Date", formatInvoiceDate(data.dueDate)]
+  ];
+  if (data.billingPeriod) metaRows.push(["Billing Period", data.billingPeriod]);
+  if (data.poNumber) metaRows.push(["PO Reference", data.poNumber]);
+  metaRows.push(["Place of Supply", data.placeOfSupply || "-"]);
+
+  const rowH = 5.6;
+  const metaH = metaRows.length * rowH + 1.6;
+  doc.setDrawColor(lineCol[0], lineCol[1], lineCol[2]);
+  doc.setLineWidth(0.25);
+  doc.setFillColor(248, 250, 252);
+  doc.rect(metaX, rightY, metaW, metaH, "FD");
+  let my = rightY + 0.8;
+  metaRows.forEach(([label, value], i) => {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7.5);
+    setColor(mid);
+    doc.text(label, metaX + 2, my + rowH / 2, { baseline: "middle" });
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.5);
+    setColor(dark);
+    const fitted = (doc.splitTextToSize(String(value), metaW - 26) as string[])[0] || "";
+    doc.text(fitted, metaX + metaW - 2, my + rowH / 2, { baseline: "middle", align: "right" });
+    if (i < metaRows.length - 1) {
+      doc.setDrawColor(226, 232, 240);
+      doc.line(metaX, my + rowH, metaX + metaW, my + rowH);
+    }
+    my += rowH;
+  });
+  rightY += metaH;
+
+  y = Math.max(leftY, rightY) + 3;
+  doc.setDrawColor(dark[0], dark[1], dark[2]);
+  doc.setLineWidth(0.6);
+  doc.line(M, y, M + W, y);
+  y += 3.5;
+
+  // ---------- BILL TO / SHIP TO ----------
+  const gap = 4;
+  const boxW = (W - gap) / 2;
+  const pad = 2.5;
+  const innerW = boxW - pad * 2;
+
+  const layoutParty = (name: string, address: string, extras: string[]) => {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9);
+    const nameLines = doc.splitTextToSize(name || "-", innerW) as string[];
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    const addrLines = doc.splitTextToSize(address || "-", innerW) as string[];
+    const extraLines = extras.filter(Boolean).map(e => doc.splitTextToSize(e, innerW) as string[]);
+    let h = pad + lineH(7.5) + 1.2 + nameLines.length * lineH(9) + 0.8 + addrLines.length * lineH(8);
+    extraLines.forEach(l => { h += l.length * lineH(8); });
+    h += pad;
+    return { nameLines, addrLines, extraLines, height: h };
+  };
+
+  const drawParty = (x: number, top: number, heading: string, layout: ReturnType<typeof layoutParty>) => {
+    doc.setDrawColor(lineCol[0], lineCol[1], lineCol[2]);
+    doc.setLineWidth(0.25);
+    doc.rect(x, top, boxW, layout.height, "S");
+    let cy = top + pad;
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.5);
+    setColor(gray);
+    doc.text(heading.toUpperCase(), x + pad, cy, { baseline: "top" });
+    cy += lineH(7.5) + 1.2;
+    doc.setFontSize(9);
+    setColor(dark);
+    doc.text(layout.nameLines, x + pad, cy, { baseline: "top" });
+    cy += layout.nameLines.length * lineH(9) + 0.8;
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    setColor(mid);
+    doc.text(layout.addrLines, x + pad, cy, { baseline: "top" });
+    cy += layout.addrLines.length * lineH(8);
+    layout.extraLines.forEach(lines => {
+      doc.text(lines, x + pad, cy, { baseline: "top" });
+      cy += lines.length * lineH(8);
+    });
+  };
+
+  const billLayout = layoutParty(data.customerName, data.customerAddress, [
+    data.customerGstin ? `GSTIN: ${data.customerGstin}` : "",
+    data.customerPan ? `PAN: ${data.customerPan}` : ""
+  ]);
+  const shipLayout = layoutParty(data.shipToName || data.customerName, data.shipToAddress || data.customerAddress, []);
+  const partyH = Math.max(billLayout.height, shipLayout.height);
+  if (y + partyH + 12 > bottomLimit) {
+    doc.addPage();
+    y = M;
+  }
+  drawParty(M, y, "Bill To", billLayout);
+  drawParty(M + boxW + gap, y, "Ship To", shipLayout);
+  y += partyH + 2.5;
+
+  const supplyInfo = `Place of Supply: ${data.placeOfSupply || "-"}   |   Supply Type: ${data.supplyType || "-"}   |   Reverse Charge: ${data.reverseCharge ? "Yes" : "No"}${data.paymentTerms ? `   |   Payment Terms: ${data.paymentTerms}` : ""}`;
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(8);
+  setColor(mid);
+  const supplyLines = doc.splitTextToSize(supplyInfo, W) as string[];
+  if (y + supplyLines.length * lineH(8) + 3 > bottomLimit) {
+    doc.addPage();
+    y = M;
+  }
+  doc.text(supplyLines, M, y, { baseline: "top" });
+  y += supplyLines.length * lineH(8) + 2.5;
+
+  // ---------- ITEMS TABLE ----------
+  const cols = [
+    { key: "idx", label: "#", w: 8, align: "center" as const },
+    { key: "desc", label: "ITEM DESCRIPTION", w: 62, align: "left" as const },
+    { key: "hsn", label: "HSN/SAC", w: 18, align: "center" as const },
+    { key: "qty", label: "QTY", w: 12, align: "center" as const },
+    { key: "rate", label: "RATE (Rs.)", w: 24, align: "right" as const },
+    { key: "disc", label: "DISCOUNT", w: 17, align: "right" as const },
+    { key: "gst", label: "GST %", w: 13, align: "center" as const },
+    { key: "amount", label: "AMOUNT (Rs.)", w: 32, align: "right" as const }
+  ];
+  const colX = (index: number) => M + cols.slice(0, index).reduce((s, c) => s + c.w, 0);
+  const headerH = 8;
+
+  const drawItemsHeader = () => {
+    doc.setFillColor(accent[0], accent[1], accent[2]);
+    doc.rect(M, y, W, headerH, "F");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7);
+    doc.setTextColor(255, 255, 255);
+    cols.forEach((c, i) => {
+      doc.text(c.label, colX(i) + c.w / 2, y + headerH / 2, { align: "center", baseline: "middle" });
+    });
+    y += headerH;
+  };
+
+  if (y + headerH + 12 > bottomLimit) {
+    doc.addPage();
+    y = M;
+  }
+  let tableTop = y;
+  drawItemsHeader();
+  const cellPad = 1.6;
+
+  data.items.forEach((it, idx) => {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    const descLines = doc.splitTextToSize(it.description || "-", cols[1].w - cellPad * 2) as string[];
+    const itemRowH = Math.max(7, descLines.length * lineH(8) + cellPad * 2);
+    if (y + itemRowH > bottomLimit) {
+      doc.setDrawColor(dark[0], dark[1], dark[2]);
+      doc.setLineWidth(0.35);
+      doc.rect(M, tableTop, W, y - tableTop, "S");
+      doc.addPage();
+      y = M;
+      tableTop = y;
+      drawItemsHeader();
+    }
+    const cellValues: { [k: string]: string } = {
+      idx: String(idx + 1),
+      desc: it.description || "-",
+      hsn: it.hsnSac || "-",
+      qty: String(it.quantity ?? ""),
+      rate: num(it.price),
+      disc: num(it.discount),
+      gst: `${it.gstRate}%`,
+      amount: num(it.total)
+    };
+    doc.setDrawColor(lineCol[0], lineCol[1], lineCol[2]);
+    doc.setLineWidth(0.2);
+    cols.slice(1).forEach((_, i) => {
+      const lx = colX(i + 1);
+      doc.line(lx, y, lx, y + itemRowH);
+    });
+    doc.line(M, y + itemRowH, M + W, y + itemRowH);
+
+    cols.forEach((c, i) => {
+      const x = colX(i);
+      if (c.key === "desc") {
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(8);
+        setColor(dark);
+        doc.text(descLines, x + cellPad, y + cellPad, { baseline: "top" });
+      } else {
+        doc.setFont("helvetica", c.key === "amount" ? "bold" : "normal");
+        doc.setFontSize(8);
+        setColor(c.key === "amount" ? dark : mid);
+        const tx = c.align === "right" ? x + c.w - cellPad : c.align === "center" ? x + c.w / 2 : x + cellPad;
+        doc.text(cellValues[c.key], tx, y + itemRowH / 2, { align: c.align, baseline: "middle" });
+      }
+    });
+    y += itemRowH;
+  });
+
+  doc.setDrawColor(dark[0], dark[1], dark[2]);
+  doc.setLineWidth(0.35);
+  doc.rect(M, tableTop, W, y - tableTop, "S");
+  y += 4;
+
+  // ---------- BANK DETAILS & TOTALS ----------
+  const taxableTotal = data.items.reduce((s, it) => s + (Number(it.taxableAmount) || 0), 0);
+  const taxTotal = data.items.reduce((s, it) => s + (Number(it.taxAmount) || 0), 0);
+  const grandTotal = taxableTotal + taxTotal;
+  const isInter = /inter/i.test(data.supplyType || "");
+  const cgst = isInter ? 0 : taxTotal / 2;
+  const sgst = isInter ? 0 : taxTotal / 2;
+  const igst = isInter ? taxTotal : 0;
+
+  const totalsW = 80;
+  const totalsX = M + W - totalsW;
+  const tRows: Array<[string, string]> = [
+    ["Taxable Amount", money(taxableTotal)],
+    ["CGST", money(cgst)],
+    ["SGST", money(sgst)],
+    ["IGST", money(igst)]
+  ];
+  const totalsRowH = 5.6;
+  const grandRowH = 9;
+  const totalsH = tRows.length * totalsRowH + grandRowH + 1.6;
+
+  const bank = (profile.bankDetails || {}) as CompanyProfile["bankDetails"];
+  const bankLines = [
+    bank.accountName ? `A/C Name: ${bank.accountName}` : "",
+    bank.bankName ? `Bank: ${bank.bankName}` : "",
+    bank.accountNumber ? `A/C No.: ${bank.accountNumber}` : "",
+    bank.ifscCode ? `IFSC: ${bank.ifscCode}` : "",
+    bank.upiId ? `UPI ID: ${bank.upiId}` : ""
+  ].filter(Boolean);
+  const bankW = Math.max(60, totalsX - M - 6);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(8);
+  const bankWrapped = bankLines.map(l => doc.splitTextToSize(l, bankW) as string[]);
+  const bankH = bankLines.length ? 4.6 + bankWrapped.reduce((s, l) => s + l.length * lineH(8), 0) : 0;
+  const sectionH = Math.max(totalsH, bankH);
+
+  if (y + sectionH + 6 > bottomLimit) {
+    doc.addPage();
+    y = M;
+  }
+
+  if (bankLines.length) {
+    let bankY = y;
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.5);
+    setColor(gray);
+    doc.text("BANK DETAILS", M, bankY, { baseline: "top" });
+    bankY += 4.6;
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    setColor(mid);
+    bankWrapped.forEach(lines => {
+      doc.text(lines, M, bankY, { baseline: "top" });
+      bankY += lines.length * lineH(8);
+    });
+  }
+
+  doc.setDrawColor(dark[0], dark[1], dark[2]);
+  doc.setLineWidth(0.35);
+  doc.rect(totalsX, y, totalsW, totalsH, "S");
+  let ty = y + 0.8;
+  tRows.forEach(([label, value]) => {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.5);
+    setColor(mid);
+    doc.text(label, totalsX + 2.5, ty + totalsRowH / 2, { baseline: "middle" });
+    doc.setFont("helvetica", "bold");
+    setColor(dark);
+    doc.text(value, totalsX + totalsW - 2.5, ty + totalsRowH / 2, { align: "right", baseline: "middle" });
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.2);
+    doc.line(totalsX, ty + totalsRowH, totalsX + totalsW, ty + totalsRowH);
+    ty += totalsRowH;
+  });
+  const grandTop = ty + 0.4;
+  const grandH = grandRowH - 0.4;
+  doc.setFillColor(accent[0], accent[1], accent[2]);
+  doc.rect(totalsX + 0.35, grandTop, totalsW - 0.7, grandH, "F");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(9);
+  doc.setTextColor(255, 255, 255);
+  doc.text("TOTAL AMOUNT", totalsX + 2.5, grandTop + grandH / 2, { baseline: "middle" });
+  doc.text(money(grandTotal), totalsX + totalsW - 2.5, grandTop + grandH / 2, { align: "right", baseline: "middle" });
+  y += sectionH + 4;
+
+  // ---------- NOTES, TERMS & SIGNATURE ----------
+  const notes = (data.notes || "").trim();
+  const terms = (data.terms || profile.defaultTerms || "").trim();
+  const blocks: Array<{ heading: string; lines: string[] }> = [];
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(7.5);
+  if (notes) blocks.push({ heading: "CUSTOMER NOTES", lines: doc.splitTextToSize(notes, W) as string[] });
+  if (terms) blocks.push({ heading: "TERMS & CONDITIONS", lines: doc.splitTextToSize(terms, W) as string[] });
+  const blocksH = blocks.reduce((s, b) => s + 4.2 + b.lines.length * lineH(7.5) + 1.2, 0);
+  const signH = 26;
+  const endH = Math.max(blocksH, signH);
+  if (y + endH + 4 > bottomLimit) {
+    doc.addPage();
+    y = M;
+  }
+  doc.setDrawColor(lineCol[0], lineCol[1], lineCol[2]);
+  doc.setLineWidth(0.25);
+  doc.line(M, y, M + W, y);
+  y += 3;
+  let noteY = y;
+  blocks.forEach(b => {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.5);
+    setColor(gray);
+    doc.text(b.heading, M, noteY, { baseline: "top" });
+    noteY += 4.2;
+    doc.setFont("helvetica", "normal");
+    setColor(mid);
+    doc.text(b.lines, M, noteY, { baseline: "top" });
+    noteY += b.lines.length * lineH(7.5) + 1.2;
+  });
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(7.5);
+  setColor(gray);
+  doc.text("AUTHORISED SIGNATORY FOR", M + W, y, { align: "right", baseline: "top" });
+  doc.setFontSize(8.5);
+  setColor(dark);
+  const signNameLines = doc.splitTextToSize((profile.legalName || "").toUpperCase(), W - 60) as string[];
+  doc.text(signNameLines, M + W, y + 4, { align: "right", baseline: "top" });
+  const sigLineY = Math.max(y + 19, y + 4 + signNameLines.length * lineH(8.5) + 8);
+  doc.setDrawColor(dark[0], dark[1], dark[2]);
+  doc.setLineWidth(0.3);
+  doc.line(M + W - 48, sigLineY, M + W, sigLineY);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(7.5);
+  setColor(mid);
+  doc.text("Authorised Signatory", M + W - 24, sigLineY + 1.2, { align: "center", baseline: "top" });
+
+  // ---------- FOOTER ON EVERY PAGE ----------
+  const pages = doc.getNumberOfPages();
+  for (let p = 1; p <= pages; p++) {
+    doc.setPage(p);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7);
+    doc.setTextColor(148, 163, 184);
+    doc.text(`This is a computer-generated invoice.   |   Page ${p} of ${pages}`, pageW / 2, pageH - 8, { align: "center", baseline: "middle" });
+  }
+
+  return doc;
+};
 
 export interface CreditDebitNoteRecord {
   id: number;
@@ -369,6 +1118,51 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({ onLogout, username
     };
   }, [isQuickAccessOpen]);
 
+  const [isSalesKpiOpen, setIsSalesKpiOpen] = useState(false);
+  const salesKpiRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleSalesKpiClickOutside = (event: MouseEvent) => {
+      if (salesKpiRef.current && !salesKpiRef.current.contains(event.target as Node)) {
+        setIsSalesKpiOpen(false);
+      }
+    };
+    if (isSalesKpiOpen) {
+      document.addEventListener("mousedown", handleSalesKpiClickOutside);
+    }
+    return () => {
+      document.removeEventListener("mousedown", handleSalesKpiClickOutside);
+    };
+  }, [isSalesKpiOpen]);
+
+  // How many day tiles fit in the middle of the date strip (always an odd count, today in the centre).
+  const dayTileStripRef = useRef<HTMLDivElement>(null);
+  const [visibleDayTiles, setVisibleDayTiles] = useState<number>(5);
+
+  useEffect(() => {
+    const el = dayTileStripRef.current;
+    if (!el) return;
+    const measureDayTiles = () => {
+      const width = el.clientWidth;
+      if (!width) return;
+      const isSm = window.innerWidth >= 640;
+      const tileW = isSm ? 78 : 66;
+      const gap = isSm ? 12 : 8;
+      let count = Math.floor((width + gap) / (tileW + gap));
+      if (count % 2 === 0) count -= 1;
+      count = Math.max(1, Math.min(21, count));
+      setVisibleDayTiles(prev => (prev === count ? prev : count));
+    };
+    measureDayTiles();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measureDayTiles) : null;
+    observer?.observe(el);
+    window.addEventListener("resize", measureDayTiles);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measureDayTiles);
+    };
+  }, [activeTab, salesSubTab]);
+
   useEffect(() => {
     if (initialTab) {
       setActiveTab(normalizeTab(initialTab));
@@ -407,6 +1201,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({ onLogout, username
       upiId: "9108712717@icici"
     },
     logo: null,
+    logoSize: 96,
     signature: null,
     defaultTerms: "1. Payment is strictly due according to agreed credit terms.\n2. In case of delayed settlement, interest @18% p.a. may apply.\n3. All disputes subject to local jurisdiction.",
     numberingConfig: {
@@ -536,10 +1331,48 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({ onLogout, username
   const [canvaCustomTexts, setCanvaCustomTexts] = useState<Array<{ id: string; text: string; x: number; y: number }>>([]);
   const [invoiceStatusEdits, setInvoiceStatusEdits] = useState<{ [id: number]: string }>({});
   const [quoteStatusEdits, setQuoteStatusEdits] = useState<{ [id: number]: string }>({});
-  const [invoiceDateInput, setInvoiceDateInput] = useState<string>(new Date().toISOString().split("T")[0]);
-  const [invoiceDueDateInput, setInvoiceDueDateInput] = useState<string>(
-    new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split("T")[0]
-  );
+  // Billing dates come from the calendar: 1st to last day of the current month.
+  // They update by themselves when a new day or month starts.
+  const [todayIso, setTodayIso] = useState<string>(() => toIsoDateLocal(new Date()));
+  const [invoiceDateInput, setInvoiceDateInput] = useState<string>(() => getMonthDateRange().from);
+  const [invoiceDueDateInput, setInvoiceDueDateInput] = useState<string>(() => getMonthDateRange().to);
+  const invoiceDatesManualRef = useRef(false);
+  const [lastIssuedInvoice, setLastIssuedInvoice] = useState<InvoiceRecord | null>(null);
+
+  useEffect(() => {
+    let midnightTimer: number | undefined;
+
+    const syncInvoiceDatesToCurrentMonth = () => {
+      const now = new Date();
+      const today = toIsoDateLocal(now);
+      setTodayIso(prev => (prev === today ? prev : today));
+      if (invoiceDatesManualRef.current) return;
+      const range = getMonthDateRange(now);
+      setInvoiceDateInput(prev => (prev === range.from ? prev : range.from));
+      setInvoiceDueDateInput(prev => (prev === range.to ? prev : range.to));
+    };
+
+    const scheduleMidnightSync = () => {
+      const now = new Date();
+      const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 1);
+      midnightTimer = window.setTimeout(() => {
+        syncInvoiceDatesToCurrentMonth();
+        scheduleMidnightSync();
+      }, Math.max(1000, nextMidnight.getTime() - now.getTime()));
+    };
+
+    syncInvoiceDatesToCurrentMonth();
+    scheduleMidnightSync();
+    const timer = window.setInterval(syncInvoiceDatesToCurrentMonth, 60 * 1000);
+    window.addEventListener("focus", syncInvoiceDatesToCurrentMonth);
+    document.addEventListener("visibilitychange", syncInvoiceDatesToCurrentMonth);
+    return () => {
+      window.clearInterval(timer);
+      if (midnightTimer !== undefined) window.clearTimeout(midnightTimer);
+      window.removeEventListener("focus", syncInvoiceDatesToCurrentMonth);
+      document.removeEventListener("visibilitychange", syncInvoiceDatesToCurrentMonth);
+    };
+  }, []);
   const [invoiceShipTo, setInvoiceShipTo] = useState({
     name: "ARIHANT INCENSE LLP",
     street: "48/2-156/2, 5th Main Rd, behind Suguna hospital,",
@@ -554,16 +1387,112 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({ onLogout, username
   const canvaLogoInputRef = useRef<HTMLInputElement>(null);
   const profileLogoInputRef = useRef<HTMLInputElement>(null);
 
-  const handleStudioLogoFile = (file: File) => {
+  const [isLogoUploading, setIsLogoUploading] = useState(false);
+  const [logoStorageNote, setLogoStorageNote] = useState("");
+  // Live ref so quick repeated + / - clicks (and async logo uploads) always use the latest profile.
+  const companyProfileRef = useRef<CompanyProfile>(companyProfile);
+  companyProfileRef.current = companyProfile;
+
+  const adjustLogoSize = (delta: number) => {
+    const base = companyProfileRef.current;
+    const current = clampLogoSize(base.logoSize);
+    const next = clampLogoSize(current + delta);
+    if (next === current) return;
+    const updated = { ...base, logoSize: next };
+    companyProfileRef.current = updated;
+    setCompanyProfile(updated);
+    void saveAllData({ companyProfile: updated });
+  };
+
+  const uploadLogoFile = async (file: File) => {
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const dataUrl = e.target?.result as string;
-      const updated = { ...companyProfile, logo: dataUrl };
+    if (!file.type.startsWith("image/")) {
+      alert("Please choose an image file (PNG, JPG, WEBP or GIF) for the logo.");
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      alert("This logo file is too large. Please use an image below 8 MB.");
+      return;
+    }
+    const baseProfile = companyProfileRef.current;
+    setIsLogoUploading(true);
+    setLogoStorageNote("");
+    let dataUrl = "";
+    try {
+      dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = (e) => resolve((e.target?.result as string) || "");
+        reader.onerror = () => reject(new Error("Could not read the logo file"));
+        reader.readAsDataURL(file);
+      });
+    } catch (err) {
+      console.warn("Logo read failed:", err);
+      setIsLogoUploading(false);
+      alert("Could not read the logo file. Please try again.");
+      return;
+    }
+    if (!dataUrl) {
+      setIsLogoUploading(false);
+      return;
+    }
+    // Show the logo right away while it uploads.
+    setCompanyProfile(prev => ({ ...prev, logo: dataUrl }));
+    try {
+      const res = await fetch(getCleanApiUrl("media/upload"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, folder: "logos", filename: file.name || "logo.png", dataUrl })
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success || !json?.url) {
+        throw new Error((json && json.message) || `Upload failed (${res.status})`);
+      }
+      const updated = { ...companyProfileRef.current, logo: json.url as string };
+      companyProfileRef.current = updated;
       setCompanyProfile(updated);
-      saveAllData({ companyProfile: updated });
-    };
-    reader.readAsDataURL(file);
+      await saveAllData({ companyProfile: updated });
+      setLogoStorageNote("Logo saved to cloud storage (MinIO).");
+      console.log("Logo saved to MinIO:", json.key);
+    } catch (err: any) {
+      console.warn("Logo cloud upload failed, saving on this device only:", err?.message || err);
+      const updated = { ...companyProfileRef.current, logo: dataUrl };
+      companyProfileRef.current = updated;
+      setCompanyProfile(updated);
+      await saveAllData({ companyProfile: updated });
+      setLogoStorageNote("Cloud upload failed. Logo is saved on this browser only.");
+    } finally {
+      setIsLogoUploading(false);
+    }
+  };
+
+  const handleStudioLogoFile = (file: File) => {
+    void uploadLogoFile(file);
+  };
+
+  const savePdfToCloudStorage = async (doc: jsPDF, filename: string, invoiceId?: number) => {
+    try {
+      const raw = doc.output("datauristring");
+      const commaIdx = raw.indexOf(",");
+      const base64 = commaIdx >= 0 ? raw.slice(commaIdx + 1) : "";
+      if (!base64) return;
+      const res = await fetch(getCleanApiUrl("media/upload"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, folder: "invoices", filename, dataUrl: `data:application/pdf;base64,${base64}` })
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        throw new Error((json && json.message) || `Upload failed (${res.status})`);
+      }
+      console.log("Invoice PDF saved to MinIO:", json.key);
+      if (invoiceId != null && json.url) {
+        const updated = billingHistory.map(inv => inv.id === invoiceId ? { ...inv, pdfUrl: json.url as string } : inv);
+        setBillingHistory(updated);
+        void saveAllData({ billingHistory: updated });
+      }
+    } catch (err: any) {
+      console.warn("Invoice PDF cloud save skipped:", err?.message || err);
+    }
   };
 
   const moveCanvaSection = (secKey: string, direction: "up" | "down") => {
@@ -599,19 +1528,94 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({ onLogout, username
     });
   };
 
+  const getStudioClient = (): ClientRecord => {
+    const found = clients.find(c => c.id === invoiceClientId) || clients[0];
+    if (found) return found;
+    return {
+      id: 0,
+      name: "ARIHANT INCENSE LLP",
+      gstTreatment: "Registered Business (B2B)",
+      gstin: "33ABWFA7851N1ZN",
+      pan: "ABWFA7851N",
+      placeOfSupply: "Tamil Nadu",
+      billingAddress: {
+        street: "48/2-156/2, 5th Main Rd, behind Suguna hospital, Ramachandrapuram",
+        city: "Bangalore",
+        state: "Karnataka",
+        pinCode: "560021"
+      },
+      shippingAddress: {
+        street: "48/2-156/2, 5th Main Rd, behind Suguna hospital, Ramachandrapuram",
+        city: "Bangalore",
+        state: "Karnataka",
+        pinCode: "560021"
+      },
+      contact: { name: "Arihant Incense Accounts", email: "accounts@arihantincense.com", phone: "9323793544" }
+    } as ClientRecord;
+  };
+
   const handleDownloadCanvaPDF = async () => {
-    if (!canvaPaperRef.current) return;
     try {
-      const canvas = await html2canvas(canvaPaperRef.current, { scale: 2 });
-      const imgData = canvas.toDataURL("image/png");
-      const pdf = new jsPDF("p", "mm", "a4");
-      const pdfWidth = pdf.internal.pageSize.getWidth();
-      const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
-      pdf.addImage(imgData, "PNG", 0, 0, pdfWidth, pdfHeight);
-      pdf.save(`Tax_Invoice_${companyProfile.numberingConfig.invoicePrefix.replace(/[\/\\]/g, "_")}${companyProfile.numberingConfig.invoiceNext}.pdf`);
+      const client = getStudioClient();
+      const clientAny = client as any;
+      const isInter = isInterStateSupply(client.placeOfSupply || "Tamil Nadu", companyProfile.state);
+      const items = invoiceItems.map(it => {
+        const price = typeof it.price === "number" ? it.price : (parseFloat(String(it.price)) || 0);
+        const qty = typeof it.quantity === "number" ? it.quantity : (parseFloat(String(it.quantity)) || 1);
+        const disc = typeof it.discount === "number" ? it.discount : (parseFloat(String(it.discount)) || 0);
+        const taxable = Math.max(0, qty * price - disc);
+        const gstRate = Number(it.gstRate) || 0;
+        const tax = (taxable * gstRate) / 100;
+        return {
+          description: it.description || "",
+          hsnSac: it.hsnSac || "",
+          quantity: qty,
+          price,
+          discount: disc,
+          gstRate,
+          taxableAmount: taxable,
+          taxAmount: tax,
+          total: taxable + tax
+        };
+      });
+      const invoiceNumber = canvaCustomInvoiceNo !== ""
+        ? canvaCustomInvoiceNo
+        : `${companyProfile.numberingConfig.invoicePrefix}${companyProfile.numberingConfig.invoiceNext}`;
+      const billingAddress = `${client.billingAddress?.street || ""}, ${client.billingAddress?.city || ""}, ${client.billingAddress?.state || ""} - ${client.billingAddress?.pinCode || ""}`;
+      const shipToAddress = isShipToSame
+        ? billingAddress
+        : [invoiceShipTo.street, invoiceShipTo.line2, invoiceShipTo.cityStatePin].filter(Boolean).join(", ");
+      const data: InvoicePdfData = {
+        invoiceNumber,
+        invoiceDate: invoiceDateInput,
+        dueDate: invoiceDueDateInput,
+        billingPeriod: formatBillingPeriod(invoiceDateInput, invoiceDueDateInput),
+        title: canvaInvoiceTitle || "TAX INVOICE",
+        subtitle: canvaInvoiceSubtitle || "ORIGINAL FOR RECIPIENT",
+        customerName: client.name,
+        customerAddress: billingAddress,
+        customerGstin: clientAny.gstin,
+        customerPan: clientAny.pan,
+        placeOfSupply: client.placeOfSupply || "Tamil Nadu",
+        supplyType: isInter ? "Inter-State (IGST)" : "Intra-State (CGST + SGST)",
+        reverseCharge: invoiceReverseCharge,
+        poNumber: invoicePoNumber,
+        paymentTerms: invoiceTerms,
+        shipToName: isShipToSame ? client.name : (invoiceShipTo.name || client.name),
+        shipToAddress,
+        items,
+        notes: invoiceNotes,
+        terms: invoiceTermsText,
+        accentColor: canvaAccentColor
+      };
+      const pdfProfile = { ...companyProfile, logo: await loadLogoImageDataUrl(companyProfile.logo) };
+      const doc = buildInvoicePdf(data, pdfProfile);
+      const fileName = `Tax_Invoice_${invoiceNumber.replace(/[\/\\]/g, "_")}.pdf`;
+      doc.save(fileName);
+      void savePdfToCloudStorage(doc, fileName);
     } catch (err) {
       console.error("PDF generation failed:", err);
-      window.print();
+      alert("Could not create the invoice PDF. Please try again.");
     }
   };
 
@@ -1209,9 +2213,11 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
       gstTreatment: client?.gstTreatment || "Registered Business (B2B)",
       placeOfSupply: quote.placeOfSupply,
       billingAddress: quote.billingAddress,
-      invoiceDate: new Date().toISOString().split("T")[0],
+      invoiceDate: invoiceDateInput || toIsoDateLocal(new Date()),
       paymentTerms: "Net 30",
-      dueDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
+      dueDate: invoiceDueDateInput || getMonthDateRange().to,
+      billingPeriodFrom: invoiceDateInput || getMonthDateRange().from,
+      billingPeriodTo: invoiceDueDateInput || getMonthDateRange().to,
       poNumber: `REF-${quote.quoteNumber}`,
       reverseCharge: false,
       supplyType: isInter ? "Inter-State (IGST)" : "Intra-State (CGST + SGST)",
@@ -1328,7 +2334,8 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
     const nextInvNum = `${companyProfile.numberingConfig.invoicePrefix}${companyProfile.numberingConfig.invoiceNext}`;
 
     const daysToAdd = invoiceTerms === "Due on Receipt" ? 0 : invoiceTerms === "Net 15" ? 15 : invoiceTerms === "Net 45" ? 45 : invoiceTerms === "Net 60" ? 60 : 30;
-    const dueDate = new Date(Date.now() + daysToAdd * 24 * 60 * 60 * 1000).toISOString().split("T")[0];
+    const invoiceDate = invoiceDateInput || new Date().toISOString().split("T")[0];
+    const dueDate = invoiceDueDateInput || new Date(Date.now() + daysToAdd * 24 * 60 * 60 * 1000).toISOString().split("T")[0];
 
     const newInvoice: InvoiceRecord = {
       id: Date.now(),
@@ -1339,9 +2346,11 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
       gstTreatment: client.gstTreatment,
       placeOfSupply: client.placeOfSupply,
       billingAddress: `${client.billingAddress.street}, ${client.billingAddress.city}, ${client.billingAddress.state} - ${client.billingAddress.pinCode}`,
-      invoiceDate: new Date().toISOString().split("T")[0],
+      invoiceDate,
       paymentTerms: invoiceTerms,
       dueDate,
+      billingPeriodFrom: invoiceDate,
+      billingPeriodTo: dueDate,
       poNumber: invoicePoNumber,
       reverseCharge: invoiceReverseCharge,
       supplyType: isInter ? "Inter-State (IGST)" : "Intra-State (CGST + SGST)",
@@ -1357,7 +2366,7 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
       balanceDue: grandTotal,
       status: "Unpaid",
       notes: invoiceNotes,
-      terms: companyProfile.defaultTerms,
+      terms: invoiceTermsText || companyProfile.defaultTerms,
       date: new Date().toISOString().split("T")[0]
     };
 
@@ -1373,7 +2382,20 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
     setBillingHistory(updatedInvoices);
     setCompanyProfile(updatedProfile);
     saveAllData({ billingHistory: updatedInvoices, companyProfile: updatedProfile });
+    setLastIssuedInvoice(newInvoice);
     setIsCreateInvoiceOpen(false);
+
+    // Clear the studio so the next bill starts fresh with the next invoice number.
+    setInvoiceItems([{ id: 1, itemId: 1, description: "", hsnSac: "", quantity: 1, price: "" as any, discount: 0, gstRate: 18 }]);
+    setInvoiceNotes("");
+    setInvoicePoNumber("");
+    setInvoiceReverseCharge(false);
+    setCanvaCustomInvoiceNo("");
+    setCanvaCustomTexts([]);
+    invoiceDatesManualRef.current = false;
+    const monthRange = getMonthDateRange();
+    setInvoiceDateInput(monthRange.from);
+    setInvoiceDueDateInput(monthRange.to);
   };
 
   const handleRecordInvoicePayment = (invId: number) => {
@@ -1460,23 +2482,16 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
   };
 
   const handleDownloadInvoicePDF = async (inv: InvoiceRecord) => {
-    setPreviewInvoice(inv);
-    setTimeout(async () => {
-      if (!invoicePdfRef.current) return;
-      try {
-        const canvas = await html2canvas(invoicePdfRef.current, { scale: 2 });
-        const imgData = canvas.toDataURL("image/png");
-        const pdf = new jsPDF("p", "mm", "a4");
-        const pdfWidth = pdf.internal.pageSize.getWidth();
-        const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
-        pdf.addImage(imgData, "PNG", 0, 0, pdfWidth, pdfHeight);
-        pdf.save(`${inv.invoiceNumber.replace(/[\/\\]/g, "_")}.pdf`);
-      } catch (err) {
-        console.error("PDF generation failed:", err);
-      } finally {
-        setPreviewInvoice(null);
-      }
-    }, 400);
+    try {
+      const pdfProfile = { ...companyProfile, logo: await loadLogoImageDataUrl(companyProfile.logo) };
+      const doc = buildInvoicePdf(invoiceRecordToPdfData(inv), pdfProfile);
+      const fileName = `${inv.invoiceNumber.replace(/[\/\\]/g, "_")}.pdf`;
+      doc.save(fileName);
+      void savePdfToCloudStorage(doc, fileName, inv.id);
+    } catch (err) {
+      console.error("PDF generation failed:", err);
+      alert("Could not create the invoice PDF. Please try again.");
+    }
   };
 
   const handlePreviewPdf = (inv: InvoiceRecord) => {
@@ -1567,17 +2582,8 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
   };
 
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        if (event.target?.result) {
-          const updated = { ...companyProfile, logo: event.target.result as string };
-          setCompanyProfile(updated);
-          saveAllData({ companyProfile: updated });
-        }
-      };
-      reader.readAsDataURL(e.target.files[0]);
-    }
+    const file = e.target.files && e.target.files[0];
+    if (file) void uploadLogoFile(file);
   };
 
   // ─────────────────────────────────────────────────────────────
@@ -2596,11 +3602,11 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
                   <div className="space-y-2 text-xs">
                     <div className="p-3 bg-blue-50/70 border border-blue-200 rounded-xl flex items-center justify-between">
                       <span className="font-semibold text-blue-900">GSTR-1 &amp; GSTR-3B Monthly Filing</span>
-                      <span className="text-blue-700 font-medium">Statutory Due: 20th Nov</span>
+                      <span className="text-blue-700 font-medium">Statutory Due: {getNextFilingLabel()}</span>
                     </div>
                     <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-xl flex items-center justify-between">
                       <span className="font-semibold text-amber-900">TDS Monthly Payment Deposit</span>
-                      <span className="text-amber-700 font-medium">Statutory Due: 7th Dec</span>
+                      <span className="text-amber-700 font-medium">Statutory Due: {getNextTdsLabel()}</span>
                     </div>
                   </div>
                 </div>
@@ -2615,19 +3621,79 @@ case "sales":
         return (
           <div className="space-y-6">
             {/* Page Header */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
               <div>
                 <h1 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight">Sales & Invoicing Pipeline</h1>
                 <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">Generate GST tax invoices, manage quotations, credit/debit notes & client master</p>
               </div>
+
+              {/* Old KPI cards now live in this Sales Summary dropdown */}
+              <div className="relative self-start sm:self-auto" ref={salesKpiRef}>
+                <button
+                  type="button"
+                  onClick={() => setIsSalesKpiOpen(open => !open)}
+                  className="px-4 py-2 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-200 rounded-xl text-xs font-semibold flex items-center gap-2 shadow-xs cursor-pointer"
+                  title="Show sales summary"
+                >
+                  <BarChart3 size={14} className="text-blue-600" />
+                  <span>Sales Summary</span>
+                  <span className="px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-zinc-800 text-[10px] font-bold text-slate-600 dark:text-zinc-300">
+                    {billingHistory.length}
+                  </span>
+                  <ChevronDown size={14} className={`transition-transform ${isSalesKpiOpen ? "rotate-180" : ""}`} />
+                </button>
+
+                {isSalesKpiOpen && (
+                  <div className="absolute right-0 mt-2 w-[min(90vw,640px)] bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl shadow-2xl p-4 z-40">
+                    <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-100 dark:border-zinc-800">
+                      <p className="text-xs font-bold text-slate-700 dark:text-zinc-200 flex items-center gap-1.5">
+                        <BarChart3 size={13} className="text-blue-600" /> Sales Summary
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setIsSalesKpiOpen(false)}
+                        className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200 rounded cursor-pointer"
+                        title="Close"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {renderKpiCard("Active Invoices", billingHistory.length, "FY 2026-27", "Realized sales billing", CreditCard)}
+                      {renderKpiCard("Gross Billed", `₹${totalSales.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, "+12.4% MoM", "Tax Total: ₹" + totalGstOutput.toFixed(2), Sparkles)}
+                      {renderKpiCard("Active Clients", clients.length, "Verified B2B", "Client master directory", Users)}
+                      {renderKpiCard("Next Filing", getNextFilingLabel(), "Statutory", "GSTR-1 & GSTR-3B monthly", Calendar)}
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
 
-            {/* 4 Metric Cards Row in Indian Rupees (₹) */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              {renderKpiCard("Active Invoices", billingHistory.length, "FY 2026-27", "Realized sales billing", CreditCard)}
-              {renderKpiCard("Gross Billed", `₹${totalSales.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, "+12.4% MoM", "Tax Total: ₹" + totalGstOutput.toFixed(2), Sparkles)}
-              {renderKpiCard("Active Clients", clients.length, "Verified B2B", "Client master directory", Users)}
-              {renderKpiCard("Next Filing", "20th Nov", "Statutory", "GSTR-1 & GSTR-3B monthly", Calendar)}
+            {/* Billing period strip: locked month calendars at the edges, five small date boxes in the middle */}
+            <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200/80 dark:border-zinc-800 px-3 py-4 sm:px-4 shadow-xs">
+              <div className="flex flex-col lg:flex-row lg:items-stretch justify-between gap-3">
+                <EdgeCalendarBox
+                  isoDate={getMonthDateRange(parseIsoDateLocal(todayIso)).from}
+                  title="Start of Month"
+                  subtitle="Locked to the 1st day of the billing month."
+                />
+
+                <div ref={dayTileStripRef} className="flex flex-1 min-w-0 items-center justify-center gap-2 sm:gap-3 py-1 overflow-hidden">
+                  {Array.from({ length: visibleDayTiles }, (_, i) => i - (visibleDayTiles - 1) / 2).map(offset => (
+                    <DayTile
+                      key={offset}
+                      isoDate={addDaysToIsoDate(todayIso, offset)}
+                      isToday={offset === 0}
+                    />
+                  ))}
+                </div>
+
+                <EdgeCalendarBox
+                  isoDate={getMonthDateRange(parseIsoDateLocal(todayIso)).to}
+                  title="End of Month"
+                  subtitle="Locked to the last day of the billing month."
+                />
+              </div>
             </div>
 
             {/* Sub-Tabs: Invoices, Quotes, Notes, Clients, Items */}
@@ -2692,6 +3758,26 @@ case "sales":
                   </div>
                 </div>
 
+                {lastIssuedInvoice && (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/80 dark:bg-emerald-950/30 px-4 py-2.5 text-xs text-emerald-900 dark:text-emerald-200">
+                    <span className="flex flex-wrap items-center gap-1.5 font-semibold">
+                      <CheckCircle2 size={14} />
+                      Last issued invoice: <span className="font-mono">{lastIssuedInvoice.invoiceNumber}</span>
+                      <span className="font-normal text-emerald-700 dark:text-emerald-300">
+                        ({formatInvoiceDate(lastIssuedInvoice.invoiceDate)} to {formatInvoiceDate(lastIssuedInvoice.dueDate)} • ₹{lastIssuedInvoice.amount.toFixed(2)})
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadInvoicePDF(lastIssuedInvoice)}
+                      className="self-start sm:self-auto px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-semibold flex items-center gap-1.5 shadow-xs cursor-pointer flex-shrink-0"
+                    >
+                      <Download size={12} />
+                      Download this invoice PDF
+                    </button>
+                  </div>
+                )}
+
                 {/* 2-Column Split Workspace: Left = Form & Studio Controls, Right = Canva Interactive Paper Canvas */}
                 <div className="grid grid-cols-1 2xl:grid-cols-12 gap-6 items-start">
                   {/* LEFT PANE: Fast Data Entry & Canva Styling Controls */}
@@ -2747,22 +3833,40 @@ case "sales":
                             </select>
                           </div>
 
+                          <div className="sm:col-span-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 px-3 py-2 text-[11px] text-emerald-800 dark:text-emerald-300">
+                            <span>
+                              <strong>Billing period (auto):</strong> {formatBillingPeriod(invoiceDateInput, invoiceDueDateInput)} (current month). It updates by itself every day.
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                invoiceDatesManualRef.current = false;
+                                const range = getMonthDateRange();
+                                setInvoiceDateInput(range.from);
+                                setInvoiceDueDateInput(range.to);
+                              }}
+                              className="self-start sm:self-auto font-semibold underline hover:text-emerald-950 dark:hover:text-emerald-100 cursor-pointer flex-shrink-0"
+                            >
+                              Reset to current month
+                            </button>
+                          </div>
+
                           <div>
-                            <label className="block text-slate-700 dark:text-zinc-300 font-semibold mb-1">Invoice Date *</label>
+                            <label className="block text-slate-700 dark:text-zinc-300 font-semibold mb-1">Invoice Date * <span className="font-normal text-slate-400">(1st of month)</span></label>
                             <input
                               type="date"
                               value={invoiceDateInput}
-                              onChange={(e) => setInvoiceDateInput(e.target.value)}
+                              onChange={(e) => { invoiceDatesManualRef.current = true; setInvoiceDateInput(e.target.value); }}
                               className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-white outline-none focus:border-blue-500"
                             />
                           </div>
 
                           <div>
-                            <label className="block text-slate-700 dark:text-zinc-300 font-semibold mb-1">Due Date</label>
+                            <label className="block text-slate-700 dark:text-zinc-300 font-semibold mb-1">Due Date <span className="font-normal text-slate-400">(last day of month)</span></label>
                             <input
                               type="date"
                               value={invoiceDueDateInput}
-                              onChange={(e) => setInvoiceDueDateInput(e.target.value)}
+                              onChange={(e) => { invoiceDatesManualRef.current = true; setInvoiceDueDateInput(e.target.value); }}
                               className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-white outline-none focus:border-blue-500"
                             />
                           </div>
@@ -3087,12 +4191,40 @@ case "sales":
                             <div>
                               <p className="font-bold text-slate-800 dark:text-white text-xs">Invoice Logo</p>
                               <p className="text-[10px] text-slate-400">Prints in invoice top header</p>
+                              {(isLogoUploading || logoStorageNote) && (
+                                <p className={`text-[10px] mt-0.5 font-medium ${isLogoUploading ? "text-blue-600" : logoStorageNote.includes("failed") ? "text-amber-600" : "text-emerald-600"}`}>
+                                  {isLogoUploading ? "Uploading logo..." : logoStorageNote}
+                                </p>
+                              )}
                             </div>
                           </div>
 
                           <div className="flex items-center gap-2">
-                            <label className="bg-slate-900 dark:bg-zinc-700 hover:bg-slate-800 text-white text-[11px] font-semibold px-3 py-1.5 rounded-lg cursor-pointer transition-colors flex items-center gap-1 shadow-xs">
-                              <Upload size={11} /> Upload
+                            {companyProfile.logo && (
+                              <div className="flex items-center gap-0.5 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 rounded-lg px-1 py-0.5 shadow-2xs" title="Change logo size on the invoice">
+                                <button
+                                  type="button"
+                                  onClick={() => adjustLogoSize(-LOGO_SIZE_STEP)}
+                                  disabled={clampLogoSize(companyProfile.logoSize) <= LOGO_SIZE_MIN}
+                                  aria-label="Make logo smaller"
+                                  className="w-5 h-5 flex items-center justify-center rounded text-slate-600 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
+                                >
+                                  <Minus size={11} />
+                                </button>
+                                <span className="text-[10px] font-semibold text-slate-600 w-8 text-center">{clampLogoSize(companyProfile.logoSize)}px</span>
+                                <button
+                                  type="button"
+                                  onClick={() => adjustLogoSize(LOGO_SIZE_STEP)}
+                                  disabled={clampLogoSize(companyProfile.logoSize) >= LOGO_SIZE_MAX}
+                                  aria-label="Make logo bigger"
+                                  className="w-5 h-5 flex items-center justify-center rounded text-slate-600 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
+                                >
+                                  <Plus size={11} />
+                                </button>
+                              </div>
+                            )}
+                            <label className={`bg-slate-900 dark:bg-zinc-700 hover:bg-slate-800 text-white text-[11px] font-semibold px-3 py-1.5 rounded-lg cursor-pointer transition-colors flex items-center gap-1 shadow-xs ${isLogoUploading ? "opacity-50 pointer-events-none" : ""}`}>
+                              <Upload size={11} /> {isLogoUploading ? "Uploading..." : "Upload"}
                               <input
                                 type="file"
                                 accept="image/*"
@@ -3445,17 +4577,52 @@ case "sales":
                                   {/* Left: Logo & Company Info */}
                                   <div className="space-y-1 max-w-[420px]">
                                     {companyProfile.logo ? (
-                                      <div className="relative group/logo inline-block mb-1">
-                                        <img src={companyProfile.logo} alt="Company Logo" className="h-14 max-w-[170px] object-contain rounded" />
-                                        <label className="absolute inset-0 bg-black/60 opacity-0 group-hover/logo:opacity-100 flex items-center justify-center text-white text-[10px] font-bold rounded cursor-pointer transition-opacity">
-                                          Change Logo
-                                          <input
-                                            type="file"
-                                            accept="image/*"
-                                            className="hidden"
-                                            onChange={(e) => e.target.files?.[0] && handleStudioLogoFile(e.target.files[0])}
+                                      <div className="relative inline-block mb-1">
+                                        <div className="relative group/logo inline-block">
+                                          <img
+                                            src={companyProfile.logo}
+                                            alt="Company Logo"
+                                            style={{
+                                              height: clampLogoSize(companyProfile.logoSize),
+                                              maxWidth: Math.min(420, Math.round(clampLogoSize(companyProfile.logoSize) * 3.4))
+                                            }}
+                                            className="w-auto object-contain rounded"
                                           />
-                                        </label>
+                                          <label className="absolute inset-0 bg-black/60 opacity-0 group-hover/logo:opacity-100 flex items-center justify-center text-white text-[10px] font-bold rounded cursor-pointer transition-opacity">
+                                            Change Logo
+                                            <input
+                                              type="file"
+                                              accept="image/*"
+                                              className="hidden"
+                                              onChange={(e) => e.target.files?.[0] && handleStudioLogoFile(e.target.files[0])}
+                                            />
+                                          </label>
+                                        </div>
+                                        <div
+                                          className="absolute -top-2 -right-2 flex items-center gap-0.5 bg-white border border-slate-300 rounded-full shadow-md px-1 py-1 z-20"
+                                          onClick={(e) => e.stopPropagation()}
+                                        >
+                                          <button
+                                            type="button"
+                                            onClick={(e) => { e.preventDefault(); e.stopPropagation(); adjustLogoSize(-LOGO_SIZE_STEP); }}
+                                            disabled={clampLogoSize(companyProfile.logoSize) <= LOGO_SIZE_MIN}
+                                            title="Make logo smaller"
+                                            aria-label="Make logo smaller"
+                                            className="w-4 h-4 flex items-center justify-center rounded-full text-slate-700 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
+                                          >
+                                            <Minus size={10} />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={(e) => { e.preventDefault(); e.stopPropagation(); adjustLogoSize(LOGO_SIZE_STEP); }}
+                                            disabled={clampLogoSize(companyProfile.logoSize) >= LOGO_SIZE_MAX}
+                                            title="Make logo bigger"
+                                            aria-label="Make logo bigger"
+                                            className="w-4 h-4 flex items-center justify-center rounded-full text-slate-700 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
+                                          >
+                                            <Plus size={10} />
+                                          </button>
+                                        </div>
                                       </div>
                                     ) : (
                                       <label className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-dashed border-slate-300 hover:border-blue-500 rounded-lg text-[11px] font-semibold text-slate-500 hover:text-blue-600 cursor-pointer bg-slate-50 mb-1.5 transition-colors">
@@ -3572,19 +4739,25 @@ case "sales":
                                         <span className="font-semibold text-slate-600">Invoice Date:</span>
                                         <input
                                           type="text"
-                                          value={invoiceDateInput}
-                                          onChange={(e) => setInvoiceDateInput(e.target.value)}
-                                          className="text-right bg-transparent hover:bg-blue-50/60 focus:bg-white rounded px-1 outline-none font-medium"
+                                          value={formatInvoiceDate(invoiceDateInput)}
+                                          readOnly
+                                          title="Set from the calendar fields on the left"
+                                          className="text-right bg-transparent rounded px-1 outline-none font-medium"
                                         />
                                       </div>
                                       <div className="grid grid-cols-2 p-1.5 border-b border-slate-200">
                                         <span className="font-semibold text-slate-600">Due Date:</span>
                                         <input
                                           type="text"
-                                          value={invoiceDueDateInput}
-                                          onChange={(e) => setInvoiceDueDateInput(e.target.value)}
-                                          className="text-right bg-transparent hover:bg-blue-50/60 focus:bg-white rounded px-1 outline-none font-medium"
+                                          value={formatInvoiceDate(invoiceDueDateInput)}
+                                          readOnly
+                                          title="Set from the calendar fields on the left"
+                                          className="text-right bg-transparent rounded px-1 outline-none font-medium"
                                         />
+                                      </div>
+                                      <div className="grid grid-cols-2 p-1.5 border-b border-slate-200">
+                                        <span className="font-semibold text-slate-600">Billing Period:</span>
+                                        <span className="text-right font-medium">{formatBillingPeriod(invoiceDateInput, invoiceDueDateInput)}</span>
                                       </div>
                                       <div className="grid grid-cols-2 p-1.5">
                                         <span className="font-semibold text-slate-600">Place of Supply:</span>
@@ -3683,6 +4856,7 @@ case "sales":
                                     <input
                                       type="text"
                                       value={client.placeOfSupply ? `${client.placeOfSupply}, India` : "Vellore, Tamil Nadu, 635851"}
+                                      readOnly
                                       className="text-slate-600 text-xs w-full bg-transparent hover:bg-blue-50/60 focus:bg-white rounded px-1 -mx-1 outline-none"
                                     />
                                     <div className="flex items-center gap-1 text-slate-700 text-xs pt-1">
@@ -4598,7 +5772,7 @@ case "sales":
                             <span className="text-[11px] text-slate-400">{inv.placeOfSupply || "Intra-State"}</span>
                           </td>
                           <td className="py-3.5 px-3">
-                            <span className="text-slate-700 dark:text-zinc-300 block">{inv.date}</span>
+                            <span className="text-slate-700 dark:text-zinc-300 block">{formatInvoiceDate(inv.invoiceDate || inv.date)}</span>
                             <span className="text-[11px] text-slate-400">{inv.paymentTerms || "Due on Receipt"}</span>
                           </td>
                           <td className="py-3.5 px-3">
@@ -5575,7 +6749,7 @@ case "sales":
               {renderKpiCard("Active Compliances", complianceTasks.length, "+8.73%", "Statutory deadlines active", FileText)}
               {renderKpiCard("Verified Filings", "1", "+96.7%", "Approved by MCA & GSTN", CheckCircle2)}
               {renderKpiCard("Ongoing Cycles", "2", "+12.3%", "In-progress monthly returns", RefreshCw)}
-              {renderKpiCard("Next Filing Due", "20th Nov", "Statutory", "GSTR-1 & GSTR-3B deadline", Calendar)}
+              {renderKpiCard("Next Filing Due", getNextFilingLabel(), "Statutory", "GSTR-1 & GSTR-3B deadline", Calendar)}
             </div>
 
             <div className="bg-white dark:bg-zinc-900 rounded-xl border border-slate-200/80 dark:border-zinc-800 shadow-xs p-5 space-y-4">
@@ -5876,7 +7050,7 @@ case "sales":
               {renderKpiCard("Stored Records", documents.length, "+8.73%", "Verified statutory records", Folder)}
               {renderKpiCard("Verified Compliances", documents.filter(d=>d.verified).length, "+96.7%", "CA & tax administrator certified", CheckCircle2)}
               {renderKpiCard("Categories", new Set(documents.map(d=>d.category)).size || 1, "+12.3%", "Filing & regulatory folders", Layers)}
-              {renderKpiCard("Next Filing Period", "20th Nov", "Statutory", "Monthly GST returns due", Calendar)}
+              {renderKpiCard("Next Filing Period", getNextFilingLabel(), "Statutory", "Monthly GST returns due", Calendar)}
             </div>
 
             {/* TOP CARD: INTERFACE OF THE OPERATION (STORE DOCUMENT FORM) */}
