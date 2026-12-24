@@ -386,12 +386,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({ isAdminAuth, onLogin, onLo
     setEditStatus(user.gstStatus || "Ongoing");
 
     let initialTasks = [
-      { id: "gst", title: "GST Return Filing", due: "25th of every month", status: "Ongoing" },
-      { id: "tds", title: "TDS Payment", due: "7th of every month", status: "Due" },
-      { id: "roc", title: "Annual ROC Filing", due: "30th September", status: "Due" },
-      { id: "itr", title: "Income Tax Return", due: "31st July", status: "Done/Completed" },
-      { id: "pf", title: "PF & ESI Payment", due: "15th of every month", status: "Ongoing" },
-      { id: "adv_tax", title: "Advance Tax Payment", due: "15th December", status: "Due" },
+      { id: "gst", title: "GST Return Filing", due: "25th of every month", status: "Ongoing", months: Array(12).fill(null) },
+      { id: "tds", title: "TDS Payment", due: "7th of every month", status: "Due", months: Array(12).fill(null) },
+      { id: "roc", title: "Annual ROC Filing", due: "30th September", status: "Due", months: Array(12).fill(null) },
+      { id: "itr", title: "Income Tax Return", due: "31st July", status: "Done/Completed", months: Array(12).fill(null) },
+      { id: "pf", title: "PF & ESI Payment", due: "15th of every month", status: "Ongoing", months: Array(12).fill(null) },
+      { id: "adv_tax", title: "Advance Tax Payment", due: "15th December", status: "Due", months: Array(12).fill(null) },
     ];
 
     try {
@@ -400,7 +400,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ isAdminAuth, onLogin, onLo
         const result = await res.json();
         const serverTasks = result.complianceTasks || result.data?.complianceTasks;
         if (serverTasks && serverTasks.length > 0) {
-          initialTasks = serverTasks;
+          initialTasks = serverTasks.map((t: any) => ({ ...t, months: Array.isArray(t.months) && t.months.length === 12 ? t.months : Array(12).fill(null) }));
         }
       }
     } catch (e) {
@@ -412,7 +412,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ isAdminAuth, onLogin, onLo
       try {
         const parsed = JSON.parse(local);
         if (parsed.complianceTasks && parsed.complianceTasks.length > 0) {
-          initialTasks = parsed.complianceTasks;
+          initialTasks = parsed.complianceTasks.map((t: any) => ({ ...t, months: Array.isArray(t.months) && t.months.length === 12 ? t.months : Array(12).fill(null) }));
         }
       } catch (e) {}
     }
@@ -423,6 +423,18 @@ export const AdminPage: React.FC<AdminPageProps> = ({ isAdminAuth, onLogin, onLo
   const handleTaskStatusChange = (taskId: string, newStatus: string) => {
     setEditComplianceTasks(prev =>
       prev.map(t => (t.id === taskId ? { ...t, status: newStatus } : t))
+    );
+  };
+
+  const handleToggleAdminComplianceMonth = (taskId: string, idx: number) => {
+    setEditComplianceTasks(prev =>
+      prev.map(t => {
+        if (t.id !== taskId) return t;
+        const months = Array.isArray(t.months) && t.months.length === 12 ? [...t.months] : Array(12).fill(null);
+        const cur = months[idx];
+        months[idx] = cur === null ? "pending" : cur === "pending" ? "done" : null;
+        return { ...t, months };
+      })
     );
   };
 
@@ -1684,22 +1696,45 @@ export const AdminPage: React.FC<AdminPageProps> = ({ isAdminAuth, onLogin, onLo
 
                   <div className="space-y-3">
                     {editComplianceTasks.map((task) => (
-                      <div key={task.id} className="p-3 bg-gray-50 dark:bg-zinc-800/60 rounded-xl border border-gray-200 dark:border-zinc-700/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div>
-                          <h5 className="font-semibold text-gray-800 dark:text-gray-100 text-sm">{task.title}</h5>
-                          <p className="text-xs text-gray-500 dark:text-gray-400">Due: {task.due}</p>
+                      <div key={task.id} className="p-3 bg-gray-50 dark:bg-zinc-800/60 rounded-xl border border-gray-200 dark:border-zinc-700/60 space-y-3">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div>
+                            <h5 className="font-semibold text-gray-800 dark:text-gray-100 text-sm">{task.title}</h5>
+                            <p className="text-xs text-gray-500 dark:text-gray-400">Due: {task.due}</p>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <label className="text-xs font-medium text-gray-500 dark:text-gray-400">Status:</label>
+                            <select
+                              value={task.status}
+                              onChange={(e) => handleTaskStatusChange(task.id, e.target.value)}
+                              className="px-3 py-1.5 bg-white dark:bg-zinc-900 border border-gray-300 dark:border-zinc-700 rounded-lg text-xs font-semibold text-gray-800 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
+                            >
+                              <option value="Due">Due</option>
+                              <option value="Ongoing">Ongoing</option>
+                              <option value="Done/Completed">Done/Completed</option>
+                            </select>
+                          </div>
                         </div>
-                        <div className="flex items-center gap-2">
-                          <label className="text-xs font-medium text-gray-500 dark:text-gray-400">Status:</label>
-                          <select
-                            value={task.status}
-                            onChange={(e) => handleTaskStatusChange(task.id, e.target.value)}
-                            className="px-3 py-1.5 bg-white dark:bg-zinc-900 border border-gray-300 dark:border-zinc-700 rounded-lg text-xs font-semibold text-gray-800 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
-                          >
-                            <option value="Due">Due</option>
-                            <option value="Ongoing">Ongoing</option>
-                            <option value="Done/Completed">Done/Completed</option>
-                          </select>
+                        <div className="flex flex-wrap items-center gap-1">
+                          {["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"].map((m, idx) => {
+                            const v = task.months?.[idx];
+                            const cls = v === "done"
+                              ? "bg-emerald-500 border-emerald-600"
+                              : v === "pending"
+                              ? "bg-rose-500 border-rose-600"
+                              : "bg-white dark:bg-zinc-900 border-gray-300 dark:border-zinc-700";
+                            return (
+                              <button
+                                key={m}
+                                type="button"
+                                onClick={() => handleToggleAdminComplianceMonth(task.id, idx)}
+                                title={`${m}: ${v || "not entered"}`}
+                                className={`w-7 h-7 rounded-md border text-[9px] font-bold ${cls} cursor-pointer hover:opacity-80 transition-all ${v ? "text-white" : "text-gray-500 dark:text-zinc-400"}`}
+                              >
+                                {m}
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
                     ))}

@@ -89,6 +89,7 @@ import { StockTicker } from "./stock-ticker";
 import { ScrollingAdBanner } from "./scrolling-ad-banner";
 import { MarketingStaffPortal } from "./marketing-staff-portal";
 import jsPDF from "jspdf";
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Cell, PieChart, Pie, Legend } from "recharts";
 
 // ─────────────────────────────────────────────────────────────
 // INDIAN GST CONSTANTS & STATE CODES
@@ -387,6 +388,29 @@ export interface ClientRecord {
     email: string;
     phone: string;
   };
+  // Shared with CustomerRecord so Client Master and Customers stay in sync
+  phone?: string;
+  village?: string;
+  address?: string;
+  creditLimit?: number;
+  status?: "ACTIVE" | "INACTIVE";
+}
+
+export interface CustomerRecord {
+  id: number;
+  name: string;
+  phone: string;
+  village?: string;
+  address?: string;
+  creditLimit: number;
+  status: "ACTIVE" | "INACTIVE";
+  // Shared with ClientRecord so Client Master and Customers stay in sync
+  gstTreatment?: "Registered Business (B2B)" | "Unregistered Business (B2C)" | "Consumer" | "Overseas (Export/SEZ)";
+  gstin?: string;
+  placeOfSupply?: string;
+  billingAddress?: { street: string; city: string; state: string; pinCode: string };
+  shippingAddress?: { street: string; city: string; state: string; pinCode: string };
+  contact?: { name: string; email: string; phone: string };
 }
 
 export interface ItemRecord {
@@ -440,6 +464,7 @@ export interface InvoiceRecord {
   id: number;
   invoiceNumber: string;
   clientId: number;
+  customerId?: number;
   customer: string;
   clientGstin?: string;
   gstTreatment: string;
@@ -1084,6 +1109,7 @@ interface UserDashboardProps {
 export const UserDashboard: React.FC<UserDashboardProps> = ({ onLogout, username = "user", initialTab = "home" }) => {
   const normalizeTab = (tab?: string) => {
     if (!tab || tab === "dashboard" || tab === "home") return "home";
+    if (tab === "expenses") return "home";
     if (tab === "billing-software" || tab === "sales") return "sales";
     if (tab === "payrolls" || tab === "payroll") return "payroll";
     if (tab === "analytics") return "reports";
@@ -1102,6 +1128,39 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({ onLogout, username
   const [activeChartHover, setActiveChartHover] = useState<number | null>(null);
   const [activeBarHover, setActiveBarHover] = useState<number | null>(null);
   const [activeSubTab, setActiveSubTab] = useState<"overview" | "analytics" | "reports" | "notifications">("overview");
+  // Dashboard date filters (month quick-select + custom from/to)
+  const _dashNow = new Date();
+  const _dashCurYm = `${_dashNow.getFullYear()}-${String(_dashNow.getMonth() + 1).padStart(2, "0")}`;
+  const [dashMonthFilter, setDashMonthFilter] = useState<string>(_dashCurYm);
+  const [dashFromDate, setDashFromDate] = useState<string>(() => getMonthDateRange(_dashNow).from);
+  const [dashToDate, setDashToDate] = useState<string>(() => getMonthDateRange(_dashNow).to);
+
+  const handleDashMonthChange = (ym: string) => {
+    setDashMonthFilter(ym);
+    if (ym === "all") { setDashFromDate(""); setDashToDate(""); return; }
+    if (!ym) return;
+    const [y, m] = ym.split("-").map(Number);
+    if (!y || !m) return;
+    const r = getMonthDateRange(new Date(y, m - 1, 1));
+    setDashFromDate(r.from);
+    setDashToDate(r.to);
+  };
+
+  const dashInRange = (d: any) => {
+    if (!dashFromDate && !dashToDate) return true;
+    if (!d) return false;
+    const dt = parseIsoDateLocal(typeof d === "string" ? d : String(d));
+    if (isNaN(dt.getTime())) return false;
+    if (dashFromDate) {
+      const from = parseIsoDateLocal(dashFromDate);
+      if (dt < new Date(from.getFullYear(), from.getMonth(), from.getDate())) return false;
+    }
+    if (dashToDate) {
+      const to = parseIsoDateLocal(dashToDate);
+      if (dt > new Date(to.getFullYear(), to.getMonth(), to.getDate(), 23, 59, 59)) return false;
+    }
+    return true;
+  };
   const quickAccessRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -1247,6 +1306,20 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({ onLogout, username
   ];
 
   const [clients, setClients] = useState<ClientRecord[]>(defaultClients);
+  const [customers, setCustomers] = useState<CustomerRecord[]>(defaultClients as unknown as CustomerRecord[]);
+  const [collectAmountByCustomer, setCollectAmountByCustomer] = useState<Record<string, string>>({});
+  const [isAddCustomerOpen, setIsAddCustomerOpen] = useState(false);
+  const [expandedCustomerId, setExpandedCustomerId] = useState<number | null>(null);
+  const [expandedCreditLedgerCustomer, setExpandedCreditLedgerCustomer] = useState<string | null>(null);
+  const [pieModalOpen, setPieModalOpen] = useState(false);
+  const [pieSelected, setPieSelected] = useState<string | null>(null);
+  const [editingCustomerId, setEditingCustomerId] = useState<number | null>(null);
+  const [customerNameInput, setCustomerNameInput] = useState("");
+  const [customerPhoneInput, setCustomerPhoneInput] = useState("");
+  const [customerVillageInput, setCustomerVillageInput] = useState("");
+  const [customerAddressInput, setCustomerAddressInput] = useState("");
+  const [customerCreditLimitInput, setCustomerCreditLimitInput] = useState("0");
+  const [customerStatusInput, setCustomerStatusInput] = useState<"ACTIVE" | "INACTIVE">("ACTIVE");
   const [isAddClientOpen, setIsAddClientOpen] = useState(false);
   const [clientNameInput, setClientNameInput] = useState("");
   const [clientGstTreatment, setClientGstTreatment] = useState<ClientRecord["gstTreatment"]>("Registered Business (B2B)");
@@ -1290,6 +1363,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({ onLogout, username
   const [billingHistory, setBillingHistory] = useState<InvoiceRecord[]>(defaultInvoices);
   const [isCreateInvoiceOpen, setIsCreateInvoiceOpen] = useState(false);
   const [invoiceClientId, setInvoiceClientId] = useState<number>(1);
+  const [invoiceCustomerId, setInvoiceCustomerId] = useState<number>(0);
   const [invoiceTerms, setInvoiceTerms] = useState<InvoiceRecord["paymentTerms"]>("Net 30");
   const [invoicePoNumber, setInvoicePoNumber] = useState("");
   const [invoiceReverseCharge, setInvoiceReverseCharge] = useState(false);
@@ -1330,14 +1404,19 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({ onLogout, username
   const [canvaCustomInvoiceNo, setCanvaCustomInvoiceNo] = useState<string>("");
   const [canvaCustomTexts, setCanvaCustomTexts] = useState<Array<{ id: string; text: string; x: number; y: number }>>([]);
   const [invoiceStatusEdits, setInvoiceStatusEdits] = useState<{ [id: number]: string }>({});
+  const [invoicePaymentFilter, setInvoicePaymentFilter] = useState<"all" | "paid" | "credit">("all");
   const [quoteStatusEdits, setQuoteStatusEdits] = useState<{ [id: number]: string }>({});
   // Billing dates come from the calendar: 1st to last day of the current month.
   // They update by themselves when a new day or month starts.
   const [todayIso, setTodayIso] = useState<string>(() => toIsoDateLocal(new Date()));
   const [invoiceDateInput, setInvoiceDateInput] = useState<string>(() => getMonthDateRange().from);
   const [invoiceDueDateInput, setInvoiceDueDateInput] = useState<string>(() => getMonthDateRange().to);
+  const [billForPreviousMonth, setBillForPreviousMonth] = useState<boolean>(false);
   const invoiceDatesManualRef = useRef(false);
   const [lastIssuedInvoice, setLastIssuedInvoice] = useState<InvoiceRecord | null>(null);
+
+  // New invoice number format: IN + YYYYMMDD + 5-digit sequence (+ "P" for a previous-month bill)
+  const currentInvoiceNumber = `IN${(invoiceDateInput || toIsoDateLocal(new Date())).replace(/-/g, "")}${String(companyProfile?.numberingConfig?.invoiceNext ?? 1).padStart(5, "0")}${billForPreviousMonth ? "P" : ""}`;
 
   useEffect(() => {
     let midnightTimer: number | undefined;
@@ -1578,9 +1657,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({ onLogout, username
           total: taxable + tax
         };
       });
-      const invoiceNumber = canvaCustomInvoiceNo !== ""
-        ? canvaCustomInvoiceNo
-        : `${companyProfile.numberingConfig.invoicePrefix}${companyProfile.numberingConfig.invoiceNext}`;
+      const invoiceNumber = `IN${(invoiceDateInput || toIsoDateLocal(new Date())).replace(/-/g, "")}${String(companyProfile.numberingConfig.invoiceNext).padStart(5, "0")}${billForPreviousMonth ? "P" : ""}`;
       const billingAddress = `${client.billingAddress?.street || ""}, ${client.billingAddress?.city || ""}, ${client.billingAddress?.state || ""} - ${client.billingAddress?.pinCode || ""}`;
       const shipToAddress = isShipToSame
         ? billingAddress
@@ -1723,12 +1800,12 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
 
   // --- Compliance State ---
   const [complianceTasks, setComplianceTasks] = useState<any[]>([
-    { id: "gst", title: "GSTR-1 & GSTR-3B Return Filing", due: "20th of every month", status: "Ongoing" },
-    { id: "tds", title: "TDS Payment Deposit", due: "7th of every month", status: "Due" },
-    { id: "roc", title: "Annual ROC Filing (AOC-4 & MGT-7)", due: "30th November", status: "Due" },
-    { id: "itr", title: "Corporate Income Tax Return", due: "31st October", status: "Done/Completed" },
-    { id: "pf", title: "PF & ESIC Statutory Remittance", due: "15th of every month", status: "Ongoing" },
-    { id: "adv_tax", title: "Advance Tax Q3 Payment", due: "15th December", status: "Due" },
+    { id: "gst", title: "GST Return Filing", due: "20th of every month", status: "Ongoing", months: Array(12).fill(null) },
+    { id: "tds", title: "TDS Payment", due: "7th of every month", status: "Due", months: Array(12).fill(null) },
+    { id: "roc", title: "Annual ROC Filing", due: "30th November", status: "Due", months: Array(12).fill(null) },
+    { id: "itr", title: "Income Tax Return", due: "31st July", status: "Done/Completed", months: Array(12).fill(null) },
+    { id: "pf", title: "PF & ESI Payment", due: "15th of every month", status: "Ongoing", months: Array(12).fill(null) },
+    { id: "adv_tax", title: "Advance Tax Payment", due: "15th December", status: "Due", months: Array(12).fill(null) },
   ]);
 
   // --- Documents State ---
@@ -1742,9 +1819,9 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
   // Navigation Tabs matching user image mockup
   const tabs = [
     { id: "home", label: "Home", icon: Home },
+    { id: "customers", label: "Customers", icon: Users },
     { id: "sales", label: "Sales", icon: CreditCard },
     { id: "purchases", label: "Purchases", icon: ShoppingCart },
-    { id: "expenses", label: "Expenses", icon: DollarSign },
     { id: "payments-tracker", label: "Payments Tracker", icon: Wallet },
     { id: "compliance-tracker", label: "Compliance tracker", icon: FileText },
     { id: "payroll", label: "Payroll", icon: Users },
@@ -1798,6 +1875,67 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
     );
   };
 
+  // Merge Client Master and Customers into one shared list so both tabs stay in sync.
+  const mergeClientCustomerLists = (clientArr: any[], customerArr: any[]) => {
+    const byId = new Map<number, any>();
+    const byName = new Map<string, any>();
+    const add = (rec: any, isCustomer: boolean) => {
+      if (!rec || !rec.name) return;
+      const keyName = String(rec.name).trim().toLowerCase();
+      let existing = byId.get(rec.id) || byName.get(keyName);
+      if (existing) {
+        // merge fields: customer fields + client fields
+        const merged = { ...existing, ...rec };
+        // keep richer client fields if present
+        if (existing.billingAddress && !rec.billingAddress) merged.billingAddress = existing.billingAddress;
+        if (existing.shippingAddress && !rec.shippingAddress) merged.shippingAddress = existing.shippingAddress;
+        if (existing.contact && !rec.contact) merged.contact = existing.contact;
+        if (existing.gstin && !rec.gstin) merged.gstin = existing.gstin;
+        if (existing.placeOfSupply && !rec.placeOfSupply) merged.placeOfSupply = existing.placeOfSupply;
+        if (existing.gstTreatment && !rec.gstTreatment) merged.gstTreatment = existing.gstTreatment;
+        if (existing.village && !rec.village) merged.village = existing.village;
+        if (existing.address && !rec.address) merged.address = existing.address;
+        if (existing.phone && !rec.phone) merged.phone = existing.phone;
+        if (existing.creditLimit && (!rec.creditLimit || rec.creditLimit === 0)) merged.creditLimit = existing.creditLimit;
+        if (rec.creditLimit && rec.creditLimit > 0) merged.creditLimit = rec.creditLimit;
+        if (existing.status && !rec.status) merged.status = existing.status;
+        byId.set(merged.id, merged);
+        byName.set(keyName, merged);
+        // remove old ref
+        if (existing !== merged) {
+          byId.delete(existing.id);
+        }
+      } else {
+        const nr = { ...rec };
+        if (isCustomer) {
+          if (!nr.gstTreatment) nr.gstTreatment = "Consumer";
+          if (!nr.gstin) nr.gstin = "URP (Unregistered)";
+          if (!nr.placeOfSupply) nr.placeOfSupply = nr.village || "";
+          if (!nr.billingAddress) nr.billingAddress = { street: nr.address || nr.village || "", city: nr.village || "", state: nr.placeOfSupply || "", pinCode: "" };
+          if (!nr.shippingAddress) nr.shippingAddress = nr.billingAddress;
+          if (!nr.contact) nr.contact = { name: nr.name, email: "", phone: nr.phone || "" };
+          if (!nr.phone) nr.phone = nr.contact?.phone || "";
+          if (nr.creditLimit === undefined) nr.creditLimit = 0;
+          if (!nr.status) nr.status = "ACTIVE";
+        } else {
+          if (!nr.phone) nr.phone = nr.contact?.phone || "";
+          if (nr.creditLimit === undefined) nr.creditLimit = 0;
+          if (!nr.status) nr.status = "ACTIVE";
+          if (!nr.village) nr.village = nr.billingAddress?.city || "";
+          if (!nr.address) nr.address = nr.billingAddress?.street || "";
+        }
+        byId.set(nr.id, nr);
+        byName.set(keyName, nr);
+      }
+    };
+    (clientArr || []).forEach(r => add(r, false));
+    (customerArr || []).forEach(r => add(r, true));
+    const result = Array.from(byId.values());
+    // dedup by id just in case
+    const seen = new Set();
+    return result.filter(r => { if (seen.has(r.id)) return false; seen.add(r.id); return true; });
+  };
+
   const loadUserData = async () => {
     let localData: any = null;
     const local = localStorage.getItem(`triotax_user_data_${username}`);
@@ -1816,8 +1954,13 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
         if (serverData.companyProfile || localData?.companyProfile) {
           setCompanyProfile(prev => ({ ...prev, ...(serverData.companyProfile || localData?.companyProfile) }));
         }
-        if (serverData.clientMaster || localData?.clientMaster) {
-          setClients((serverData.clientMaster || localData?.clientMaster || []).filter((x: any) => !isMockRecord(x)));
+        const mergedCM = mergeClientCustomerLists(
+          (serverData.clientMaster || localData?.clientMaster || []).filter((x: any) => !isMockRecord(x)),
+          (serverData.customers || localData?.customers || []).filter((x: any) => !isMockRecord(x))
+        );
+        if (serverData.clientMaster || localData?.clientMaster || serverData.customers || localData?.customers) {
+          setClients(mergedCM);
+          setCustomers(mergedCM);
         }
         if (serverData.itemMaster || localData?.itemMaster) {
           setItemsCatalog((serverData.itemMaster || localData?.itemMaster || []).filter((x: any) => !isMockRecord(x)));
@@ -1841,7 +1984,13 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
           setPayments((serverData.payments || localData?.payments || []).filter((x: any) => !isMockRecord(x)));
         }
         if (serverData.complianceTasks || localData?.complianceTasks) {
-          setComplianceTasks(serverData.complianceTasks || localData?.complianceTasks);
+          const incoming = serverData.complianceTasks || localData?.complianceTasks || [];
+          setComplianceTasks(prev => incoming.map((t: any) => ({
+            ...t,
+            months: Array.isArray(t.months) && t.months.length === 12
+              ? t.months
+              : (prev.find((p: any) => p.id === t.id)?.months || Array(12).fill(null))
+          })));
         }
         if (serverData.employees || localData?.employees) {
           setEmployees((serverData.employees || localData?.employees || []).filter((x: any) => !isMockRecord(x)));
@@ -1857,7 +2006,14 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
 
     if (localData) {
       if (localData.companyProfile) setCompanyProfile(prev => ({ ...prev, ...localData.companyProfile }));
-      if (localData.clientMaster) setClients(localData.clientMaster.filter((x: any) => !isMockRecord(x)));
+      if (localData.clientMaster || localData.customers) {
+        const mergedLocal = mergeClientCustomerLists(
+          (localData.clientMaster || []).filter((x: any) => !isMockRecord(x)),
+          (localData.customers || []).filter((x: any) => !isMockRecord(x))
+        );
+        setClients(mergedLocal);
+        setCustomers(mergedLocal);
+      }
       if (localData.itemMaster) setItemsCatalog(localData.itemMaster.filter((x: any) => !isMockRecord(x)));
       if (localData.quotations) setQuotations(localData.quotations.filter((x: any) => !isMockRecord(x)));
       if (localData.billingHistory) setBillingHistory(localData.billingHistory.filter((x: any) => !isMockRecord(x)));
@@ -1865,7 +2021,16 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
       if (localData.purchases) setPurchases(localData.purchases.filter((x: any) => !isMockRecord(x)));
       if (localData.expenses) setExpenses(localData.expenses.filter((x: any) => !isMockRecord(x)));
       if (localData.payments) setPayments(localData.payments.filter((x: any) => !isMockRecord(x)));
-      if (localData.complianceTasks) setComplianceTasks(localData.complianceTasks);
+      if (localData.complianceTasks) {
+        const incoming = localData.complianceTasks || [];
+        setComplianceTasks(prev => incoming.map((t: any) => ({
+          ...t,
+          months: Array.isArray(t.months) && t.months.length === 12
+            ? t.months
+            : (prev.find((p: any) => p.id === t.id)?.months || Array(12).fill(null))
+        })));
+      }
+
       if (localData.employees) setEmployees(localData.employees.filter((x: any) => !isMockRecord(x)));
       if (localData.documents) setDocuments(localData.documents.filter((x: any) => !isMockRecord(x)));
     }
@@ -1875,6 +2040,7 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
     const payload = {
       companyProfile: overrides.companyProfile || companyProfile,
       clientMaster: overrides.clientMaster || clients,
+      customers: overrides.customers || customers,
       itemMaster: overrides.itemMaster || itemsCatalog,
       quotations: overrides.quotations || quotations,
       billingHistory: overrides.billingHistory || billingHistory,
@@ -1986,9 +2152,18 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
       }
     };
 
-    const updated = [newClient, ...clients];
+    const unified: any = {
+      ...newClient,
+      phone: newClient.contact?.phone || "",
+      village: newClient.billingAddress?.city || "",
+      address: newClient.billingAddress?.street || "",
+      creditLimit: 0,
+      status: "ACTIVE"
+    };
+    const updated = [unified, ...clients];
     setClients(updated);
-    saveAllData({ clientMaster: updated });
+    setCustomers(updated);
+    saveAllData({ clientMaster: updated, customers: updated });
     setIsAddClientOpen(false);
 
     // Reset inputs
@@ -2009,7 +2184,73 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
     if (confirm("Remove this client from directory?")) {
       const updated = clients.filter(c => c.id !== id);
       setClients(updated);
-      saveAllData({ clientMaster: updated });
+      setCustomers(updated);
+      saveAllData({ clientMaster: updated, customers: updated });
+    }
+  };
+
+  const handleSaveCustomer = (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = customerNameInput.trim();
+    if (!name) { alert("Please enter a customer name."); return; }
+    if (editingCustomerId) {
+      const updated = customers.map(c => c.id === editingCustomerId ? {
+        ...c,
+        name,
+        phone: customerPhoneInput.trim(),
+        village: customerVillageInput.trim(),
+        address: customerAddressInput.trim(),
+        creditLimit: parseFloat(customerCreditLimitInput) || 0,
+        status: customerStatusInput,
+        placeOfSupply: customerVillageInput.trim() || c.placeOfSupply || companyProfile.state || "",
+        billingAddress: { street: customerAddressInput.trim() || "", city: customerVillageInput.trim() || "", state: companyProfile.state || "", pinCode: c.billingAddress?.pinCode || "" },
+        shippingAddress: { street: customerAddressInput.trim() || "", city: customerVillageInput.trim() || "", state: companyProfile.state || "", pinCode: c.shippingAddress?.pinCode || "" },
+        contact: { name, email: c.contact?.email || "", phone: customerPhoneInput.trim() }
+      } : c);
+      setCustomers(updated);
+      setClients(updated);
+      saveAllData({ customers: updated, clientMaster: updated });
+      setEditingCustomerId(null);
+      setIsAddCustomerOpen(false);
+      setCustomerNameInput(""); setCustomerPhoneInput(""); setCustomerVillageInput(""); setCustomerAddressInput(""); setCustomerCreditLimitInput("0"); setCustomerStatusInput("ACTIVE");
+      alert(`Customer "${name}" updated successfully!`);
+      return;
+    }
+    const newCustomer: any = {
+      id: Date.now(),
+      name,
+      phone: customerPhoneInput.trim(),
+      village: customerVillageInput.trim(),
+      address: customerAddressInput.trim(),
+      creditLimit: parseFloat(customerCreditLimitInput) || 0,
+      status: customerStatusInput,
+      gstTreatment: "Consumer",
+      gstin: "URP (Unregistered)",
+      placeOfSupply: customerVillageInput.trim() || companyProfile.state || "",
+      billingAddress: { street: customerAddressInput.trim() || "", city: customerVillageInput.trim() || "", state: companyProfile.state || "", pinCode: "" },
+      shippingAddress: { street: customerAddressInput.trim() || "", city: customerVillageInput.trim() || "", state: companyProfile.state || "", pinCode: "" },
+      contact: { name, email: "", phone: customerPhoneInput.trim() }
+    };
+    const updated = [newCustomer, ...customers];
+    setCustomers(updated);
+    setClients(updated);
+    saveAllData({ customers: updated, clientMaster: updated });
+    setIsAddCustomerOpen(false);
+    setCustomerNameInput("");
+    setCustomerPhoneInput("");
+    setCustomerVillageInput("");
+    setCustomerAddressInput("");
+    setCustomerCreditLimitInput("0");
+    setCustomerStatusInput("ACTIVE");
+    alert(`Customer "${name}" added successfully!`);
+  };
+
+  const handleDeleteCustomer = (id: number) => {
+    if (confirm("Remove this customer?")) {
+      const updated = customers.filter(c => c.id !== id);
+      setCustomers(updated);
+      setClients(updated);
+      saveAllData({ customers: updated, clientMaster: updated });
     }
   };
 
@@ -2200,7 +2441,7 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
 
   // Convert Quote To Tax Invoice
   const handleConvertQuoteToInvoice = (quote: QuotationRecord) => {
-    const nextInvNum = `${companyProfile.numberingConfig.invoicePrefix}${companyProfile.numberingConfig.invoiceNext}`;
+    const nextInvNum = `IN${(invoiceDateInput || toIsoDateLocal(new Date())).replace(/-/g, "")}${String(companyProfile.numberingConfig.invoiceNext).padStart(5, "0")}${billForPreviousMonth ? "P" : ""}`;
     const client = clients.find(c => c.id === quote.clientId);
     const isInter = isInterStateSupply(quote.placeOfSupply, companyProfile.state);
 
@@ -2287,7 +2528,18 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
       email: "billing@client.com",
       phone: "+91 98000 00000"
     };
-    const client = clients.find(c => c.id === invoiceClientId) || clients[0] || defaultFallbackClient;
+    const selectedCustomer = customers.find(c => c.id === invoiceCustomerId);
+    const client = selectedCustomer
+      ? {
+          id: selectedCustomer.id,
+          name: selectedCustomer.name,
+          gstin: "URP (Unregistered)",
+          gstTreatment: "Consumer" as const,
+          placeOfSupply: companyProfile.state || "Maharashtra",
+          billingAddress: { street: selectedCustomer.address || selectedCustomer.village || "", city: selectedCustomer.village || companyProfile.city || "", state: companyProfile.state || "Maharashtra", pinCode: companyProfile.pinCode || "" },
+          phone: selectedCustomer.phone
+        }
+      : (clients.find(c => c.id === invoiceClientId) || clients[0] || defaultFallbackClient);
     const isInter = isInterStateSupply(client.placeOfSupply, companyProfile.state);
 
     let subtotal = 0;
@@ -2331,7 +2583,7 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
 
     const taxTotal = cgstTotal + sgstTotal + igstTotal;
     const grandTotal = subtotal - totalDiscount + taxTotal;
-    const nextInvNum = `${companyProfile.numberingConfig.invoicePrefix}${companyProfile.numberingConfig.invoiceNext}`;
+    const nextInvNum = `IN${(invoiceDateInput || toIsoDateLocal(new Date())).replace(/-/g, "")}${String(companyProfile.numberingConfig.invoiceNext).padStart(5, "0")}${billForPreviousMonth ? "P" : ""}`;
 
     const daysToAdd = invoiceTerms === "Due on Receipt" ? 0 : invoiceTerms === "Net 15" ? 15 : invoiceTerms === "Net 45" ? 45 : invoiceTerms === "Net 60" ? 60 : 30;
     const invoiceDate = invoiceDateInput || new Date().toISOString().split("T")[0];
@@ -2341,6 +2593,7 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
       id: Date.now(),
       invoiceNumber: nextInvNum,
       clientId: client.id,
+      customerId: selectedCustomer ? selectedCustomer.id : undefined,
       customer: client.name,
       clientGstin: client.gstin,
       gstTreatment: client.gstTreatment,
@@ -2390,7 +2643,9 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
     setInvoiceNotes("");
     setInvoicePoNumber("");
     setInvoiceReverseCharge(false);
+    setInvoiceCustomerId(0);
     setCanvaCustomInvoiceNo("");
+    setBillForPreviousMonth(false);
     setCanvaCustomTexts([]);
     invoiceDatesManualRef.current = false;
     const monthRange = getMonthDateRange();
@@ -2431,6 +2686,90 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
     saveAllData({ billingHistory: updated, payments: updatedPayments });
   };
 
+  const handleCollectCustomerPaymentAmount = (customerName: string, amountStr: string) => {
+    const custInvoices = billingHistory.filter(i => (i.customer || "") === customerName && (Number(i.balanceDue) || 0) > 0)
+      .sort((a, b) => new Date(a.invoiceDate || a.date || 0).getTime() - new Date(b.invoiceDate || b.date || 0).getTime());
+    const totalDue = custInvoices.reduce((s, i) => s + (Number(i.balanceDue) || 0), 0);
+    if (totalDue <= 0) { alert("No outstanding balance for this customer."); return; }
+    const paidAmt = parseFloat(amountStr);
+    if (isNaN(paidAmt) || paidAmt <= 0) { alert("Enter a valid amount."); return; }
+    if (paidAmt > totalDue) { alert(`Amount cannot exceed outstanding ₹${totalDue.toFixed(2)}.`); return; }
+
+    let remaining = paidAmt;
+    const updated = billingHistory.map(i => {
+      if ((i.customer || "") !== customerName) return i;
+      const bal = Number(i.balanceDue) || 0;
+      if (bal <= 0 || remaining <= 0) return i;
+      const pay = Math.min(bal, remaining);
+      remaining -= pay;
+      const newPaid = (Number(i.amountPaid) || 0) + pay;
+      const newBal = Math.max(0, (Number(i.amount) || 0) - newPaid);
+      const newStatus: InvoiceRecord["status"] = newBal === 0 ? "Paid" : "Partially Paid";
+      return { ...i, amountPaid: newPaid, balanceDue: newBal, status: newStatus };
+    });
+    setBillingHistory(updated);
+
+    const newPayment = {
+      id: Date.now(),
+      type: "Inflow",
+      title: `Credit settlement from ${customerName}`,
+      party: customerName,
+      amount: paidAmt,
+      date: new Date().toISOString().split("T")[0],
+      method: "Cash",
+      ref: `SETTLE-${Date.now().toString().slice(-6)}`,
+      status: "Cleared"
+    };
+    const updatedPayments = [newPayment, ...payments];
+    setPayments(updatedPayments);
+
+    saveAllData({ billingHistory: updated, payments: updatedPayments });
+    setCollectAmountByCustomer(prev => ({ ...prev, [customerName]: "" }));
+    alert(`✅ Collected ₹${paidAmt.toFixed(2)} from ${customerName}.`);
+  };
+
+  const handleCollectCustomerPayment = (customerName: string) => {
+    const custInvoices = billingHistory.filter(i => (i.customer || "") === customerName && (Number(i.balanceDue) || 0) > 0)
+      .sort((a, b) => new Date(a.invoiceDate || a.date || 0).getTime() - new Date(b.invoiceDate || b.date || 0).getTime());
+    const totalDue = custInvoices.reduce((s, i) => s + (Number(i.balanceDue) || 0), 0);
+    if (totalDue <= 0) { alert("No outstanding balance for this customer."); return; }
+    const amtStr = prompt(`Collect payment from ${customerName} (Total due: ₹${totalDue.toFixed(2)}):`, totalDue.toString());
+    if (!amtStr) return;
+    const paidAmt = parseFloat(amtStr);
+    if (isNaN(paidAmt) || paidAmt <= 0) return;
+
+    let remaining = paidAmt;
+    const updated = billingHistory.map(i => {
+      if ((i.customer || "") !== customerName) return i;
+      const bal = Number(i.balanceDue) || 0;
+      if (bal <= 0 || remaining <= 0) return i;
+      const pay = Math.min(bal, remaining);
+      remaining -= pay;
+      const newPaid = (Number(i.amountPaid) || 0) + pay;
+      const newBal = Math.max(0, (Number(i.amount) || 0) - newPaid);
+      const newStatus: InvoiceRecord["status"] = newBal === 0 ? "Paid" : "Partially Paid";
+      return { ...i, amountPaid: newPaid, balanceDue: newBal, status: newStatus };
+    });
+    setBillingHistory(updated);
+
+    const newPayment = {
+      id: Date.now(),
+      type: "Inflow",
+      title: `Credit settlement from ${customerName}`,
+      party: customerName,
+      amount: paidAmt,
+      date: new Date().toISOString().split("T")[0],
+      method: "Cash",
+      ref: `SETTLE-${Date.now().toString().slice(-6)}`,
+      status: "Cleared"
+    };
+    const updatedPayments = [newPayment, ...payments];
+    setPayments(updatedPayments);
+
+    saveAllData({ billingHistory: updated, payments: updatedPayments });
+    alert(`✅ Collected ₹${paidAmt.toFixed(2)} from ${customerName}.`);
+  };
+
   const handleSaveInvoiceStatus = (invId: number) => {
     const newStatus = invoiceStatusEdits[invId];
     if (!newStatus) return;
@@ -2464,6 +2803,18 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
       return copy;
     });
     alert(`Invoice status updated to "${newStatus}" and saved!`);
+  };
+
+  const handleMarkInvoicePaidQuick = (invId: number, paid: boolean) => {
+    const updated = billingHistory.map(inv => {
+      if (inv.id !== invId) return inv;
+      if (paid) {
+        return { ...inv, status: "Paid" as any, amountPaid: inv.amount, balanceDue: 0 };
+      }
+      return { ...inv, status: "Unpaid" as any, amountPaid: 0, balanceDue: inv.amount };
+    });
+    setBillingHistory(updated);
+    saveAllData({ billingHistory: updated });
   };
 
   const handleSaveQuoteStatus = (quoteId: number) => {
@@ -2790,6 +3141,17 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
   const totalPurchases = purchases.reduce((sum, item) => sum + (item.amount || 0), 0);
   const totalExpenses = expenses.reduce((sum, item) => sum + (item.amount || 0), 0);
   const totalMonthlyPayroll = employees.reduce((sum, emp) => sum + (emp.netSalary || 0), 0);
+
+  // Monthly financial pie (filtered by dashboard date range)
+  const _pieMonthSales = billingHistory.filter(i => dashInRange(i.invoiceDate || i.date));
+  const pieData = [
+    { name: "Cash & Carry", value: _pieMonthSales.filter(i => (Number(i.balanceDue) || 0) <= 0.001).reduce((s, i) => s + (Number(i.amount) || 0), 0), color: "#10b981", details: _pieMonthSales.filter(i => (Number(i.balanceDue) || 0) <= 0.001) },
+    { name: "Credit", value: _pieMonthSales.reduce((s, i) => s + (Number(i.balanceDue) || 0), 0), color: "#ef4444", details: _pieMonthSales.filter(i => (Number(i.balanceDue) || 0) > 0.001) },
+    { name: "Purchases", value: purchases.filter(p => dashInRange(p.date)).reduce((s, p) => s + (Number(p.amount) || 0), 0), color: "#3b82f6", details: purchases.filter(p => dashInRange(p.date)) },
+    { name: "Payments", value: payments.filter(p => p.type === "Outflow" && dashInRange(p.date)).reduce((s, p) => s + (Number(p.amount) || 0), 0), color: "#f59e0b", details: payments.filter(p => p.type === "Outflow" && dashInRange(p.date)) },
+    { name: "Payroll", value: totalMonthlyPayroll, color: "#8b5cf6", details: employees },
+  ].filter(d => d.value > 0);
+  const pieTotal = pieData.reduce((s, d) => s + d.value, 0);
   const totalPendingSalaries = employees.filter(e => e.status === "Pending").reduce((sum, emp) => sum + (emp.netSalary || 0), 0);
   const totalInflow = payments.filter(p => p.type === "Inflow").reduce((sum, p) => sum + (p.amount || 0), 0);
   const totalOutflow = payments.filter(p => p.type === "Outflow").reduce((sum, p) => sum + (p.amount || 0), 0);
@@ -2816,6 +3178,8 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
 
   const getTopActionLabel = () => {
     switch (activeTab) {
+      case "customers":
+        return "Add Customer";
       case "home":
         return "Create Scheduled";
       case "marketing-leads":
@@ -2906,12 +3270,18 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
           (i.invoiceNumber + i.customer + (i.clientGstin || "")).toLowerCase().includes(mainSearchQuery.toLowerCase())
         );
 
-        // Real financial totals
-        const realTotalSales = billingHistory.reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
-        const realTotalPurchases = purchases.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-        const realTotalExpenses = expenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
-        const realTotalInflow = payments.filter(p => p.type === "Inflow").reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-        const realTotalOutflow = payments.filter(p => p.type === "Outflow").reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+        // Dashboard date filter applied to records
+        const dashBilling = billingHistory.filter(i => dashInRange(i.invoiceDate || i.date));
+        const dashPurchases = purchases.filter(p => dashInRange(p.date));
+        const dashPayments = payments.filter(p => dashInRange(p.date));
+        const dashExpenses = expenses.filter(e => dashInRange(e.date));
+
+        // Real financial totals (filtered by dashboard date range)
+        const realTotalSales = dashBilling.reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
+        const realTotalPurchases = dashPurchases.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+        const realTotalExpenses = dashExpenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+        const realTotalInflow = dashPayments.filter(p => p.type === "Inflow").reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+        const realTotalOutflow = dashPayments.filter(p => p.type === "Outflow").reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
         const netProfit = realTotalSales - (realTotalPurchases + realTotalExpenses);
 
         // 6-Month Real Time Series (Jun, Jul, Aug, Sep, Oct, Nov)
@@ -3019,7 +3389,7 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
 
         // Real Combined Payment & Transaction Rows
         const realPaymentRows = [
-          ...payments.map(p => ({
+          ...dashPayments.map(p => ({
             id: `pay-${p.id}`,
             status: p.status === "Cleared" || p.status === "Paid" ? "Success" : "Processing",
             customer: p.party || p.title,
@@ -3028,7 +3398,7 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
             amount: Number(p.amount) || 0,
             date: p.date || new Date().toISOString().split("T")[0]
           })),
-          ...billingHistory.map(inv => ({
+          ...dashBilling.map(inv => ({
             id: `inv-${inv.id}`,
             status: inv.status === "Paid" ? "Success" : "Processing",
             customer: inv.customer,
@@ -3037,7 +3407,7 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
             amount: Number(inv.amount) || 0,
             date: inv.invoiceDate || inv.date || new Date().toISOString().split("T")[0]
           })),
-          ...expenses.map(e => ({
+          ...dashExpenses.map(e => ({
             id: `exp-${e.id}`,
             status: "Success",
             customer: e.title,
@@ -3047,6 +3417,22 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
             date: e.date || new Date().toISOString().split("T")[0]
           }))
         ].sort((a, b) => (b.date > a.date ? 1 : -1));
+
+        // Monthly financial pie chart data (filtered by dashboard date range)
+        const _monthSales = dashBilling;
+        const _cashCarryAmt = _monthSales.filter(i => (Number(i.balanceDue) || 0) <= 0.001).reduce((s, i) => s + (Number(i.amount) || 0), 0);
+        const _creditAmt = _monthSales.reduce((s, i) => s + (Number(i.balanceDue) || 0), 0);
+        const _purchasesAmt = dashPurchases.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+        const _paymentsAmt = dashPayments.filter(p => p.type === "Outflow").reduce((s, p) => s + (Number(p.amount) || 0), 0);
+        const _payrollAmt = employees.reduce((s, e) => s + (Number(e.netSalary) || 0), 0);
+        const pieData = [
+          { name: "Cash & Carry", value: _cashCarryAmt, color: "#10b981", details: _monthSales.filter(i => (Number(i.balanceDue) || 0) <= 0.001) },
+          { name: "Credit", value: _creditAmt, color: "#ef4444", details: _monthSales.filter(i => (Number(i.balanceDue) || 0) > 0.001) },
+          { name: "Purchases", value: _purchasesAmt, color: "#3b82f6", details: dashPurchases },
+          { name: "Payments", value: _paymentsAmt, color: "#f59e0b", details: dashPayments.filter(p => p.type === "Outflow") },
+          { name: "Payroll", value: _payrollAmt, color: "#8b5cf6", details: employees },
+        ].filter(d => d.value > 0);
+        const pieTotal = pieData.reduce((s, d) => s + d.value, 0);
 
         return (
           <div className="space-y-6">
@@ -3064,31 +3450,51 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
                   <Download size={13} />
                   <span>Download</span>
                 </button>
-                <button
-                  onClick={() => alert("Date range: FY 2026-27 (Current Fiscal Year)")}
-                  className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-800 text-xs font-medium px-3.5 py-2 rounded-lg shadow-xs flex items-center gap-1.5 transition-all cursor-pointer"
-                >
-                  <Calendar size={13} />
-                  <span>Pick a date</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={dashMonthFilter}
+                    onChange={(e) => handleDashMonthChange(e.target.value)}
+                    className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-slate-700 dark:text-zinc-300 text-xs font-medium px-2.5 py-2 rounded-lg shadow-xs outline-none cursor-pointer"
+                  >
+                    <option value="all">All time</option>
+                    {Array.from({ length: 12 }, (_, i) => {
+                      const d = new Date(_dashNow.getFullYear(), _dashNow.getMonth() - i, 1);
+                      const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+                      return <option key={ym} value={ym}>{d.toLocaleString("en-IN", { month: "short", year: "numeric" })}</option>;
+                    })}
+                  </select>
+                  <input
+                    type="date"
+                    value={dashFromDate}
+                    onChange={(e) => { setDashFromDate(e.target.value); setDashMonthFilter(""); }}
+                    className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-slate-700 dark:text-zinc-300 text-xs font-medium px-2.5 py-2 rounded-lg shadow-xs outline-none"
+                  />
+                  <span className="text-xs text-slate-400">to</span>
+                  <input
+                    type="date"
+                    value={dashToDate}
+                    onChange={(e) => { setDashToDate(e.target.value); setDashMonthFilter(""); }}
+                    className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-slate-700 dark:text-zinc-300 text-xs font-medium px-2.5 py-2 rounded-lg shadow-xs outline-none"
+                  />
+                </div>
               </div>
             </div>
 
-            {/* Sub-Tabs: Overview, Analytics, Reports, Notifications */}
-            <div className="flex items-center gap-2 pb-1">
+            {/* Sub-Tabs: Overview, Analytics, Reports, Notifications (combined bar) */}
+            <div className="inline-flex items-stretch rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden shadow-xs">
               {[
                 { id: "overview", label: "Overview", icon: Layers },
                 { id: "analytics", label: "Analytics", icon: BarChart3 },
                 { id: "reports", label: "Reports", icon: FileText },
                 { id: "notifications", label: "Notifications", icon: Bell },
-              ].map(tab => (
+              ].map((tab, idx) => (
                 <button
                   key={tab.id}
                   onClick={() => setActiveSubTab(tab.id as any)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+                  className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-all cursor-pointer ${idx > 0 ? "border-l border-slate-200 dark:border-zinc-800" : ""} ${
                     activeSubTab === tab.id
-                      ? "bg-slate-900 text-white shadow-xs font-semibold"
-                      : "bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-zinc-400 hover:bg-slate-50"
+                      ? "bg-slate-900 text-white font-semibold"
+                      : "text-slate-600 dark:text-zinc-400 hover:bg-slate-50 dark:hover:bg-zinc-800"
                   }`}
                 >
                   <tab.icon size={13} />
@@ -3216,6 +3622,95 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
                     </div>
                   </div>
                 </div>
+
+                {/* Monthly Financial Pie Chart */}
+                <div className="bg-white dark:bg-zinc-900 rounded-xl border border-slate-200/80 dark:border-zinc-800 p-5 shadow-xs">
+                  <div className="flex items-center justify-between mb-3">
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-900 dark:text-white">Monthly Financial Breakdown</h2>
+                      <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                        {dashFromDate && dashToDate ? `${dashFromDate} to ${dashToDate}` : (dashMonthFilter ? dashMonthFilter : new Date().toLocaleString('default', { month: 'long', year: 'numeric' }))} — click a slice for details
+                      </p>
+                    </div>
+                    <span className="text-[11px] font-semibold text-slate-600 dark:text-zinc-300">Total: ₹{pieTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                  </div>
+                  {pieData.length === 0 ? (
+                    <div className="py-6 text-center space-y-3">
+                      <p className="text-xs text-slate-400">No financial data for this period yet.</p>
+                      <p className="text-[11px] text-slate-400">Add invoices, purchases, payments or payroll to see the breakdown.</p>
+                      <div className="flex flex-wrap justify-center gap-2 mt-1">
+                        <button onClick={() => { setActiveTab("sales"); setSalesSubTab("invoices"); }} className="text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer">+ Invoice</button>
+                        <button onClick={() => setActiveTab("purchases")} className="text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer">+ Purchase</button>
+                        <button onClick={() => setActiveTab("payments-tracker")} className="text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer">+ Payment</button>
+                        <button onClick={() => setActiveTab("payroll")} className="text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer">+ Payroll</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-center">
+                      <div className="h-64">
+                        <ResponsiveContainer width="100%" height="100%">
+                          <PieChart>
+                            <Pie
+                              data={pieData}
+                              dataKey="value"
+                              nameKey="name"
+                              cx="50%"
+                              cy="50%"
+                              outerRadius={100}
+                              onClick={(d: any) => { setPieSelected(d.name); setPieModalOpen(true); }}
+                              style={{ cursor: "pointer" }}
+                              label={(props: any) => `${props.name} ${((props.value / pieTotal) * 100).toFixed(1)}%`}
+                            >
+                              {pieData.map((d, i) => (
+                                <Cell key={i} fill={d.color} />
+                              ))}
+                            </Pie>
+                            <Tooltip formatter={(v: any) => `₹${Number(v).toLocaleString('en-IN')}`} />
+                          </PieChart>
+                        </ResponsiveContainer>
+                      </div>
+                      <div className="space-y-3">
+                        {pieData.map(d => {
+                          const pct = pieTotal ? (d.value / pieTotal) * 100 : 0;
+                          return (
+                            <div key={d.name} className="space-y-1">
+                              <div className="flex items-center justify-between text-xs">
+                                <div className="flex items-center gap-2">
+                                  <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: d.color }} />
+                                  <span className="font-semibold text-slate-700 dark:text-zinc-300">{d.name}</span>
+                                </div>
+                                <div className="text-right">
+                                  <span className="font-bold text-slate-900 dark:text-white">₹{d.value.toLocaleString('en-IN')}</span>
+                                  <span className="ml-2 text-slate-400">{pct.toFixed(1)}%</span>
+                                </div>
+                              </div>
+                              <div className="h-1.5 rounded-full bg-slate-100 dark:bg-zinc-800 overflow-hidden">
+                                <div className="h-full rounded-full transition-all" style={{ width: `${pct}%`, backgroundColor: d.color }} />
+                              </div>
+                              <p className="text-[10px] text-slate-400">{d.details.length} record{d.details.length === 1 ? "" : "s"}</p>
+                            </div>
+                          );
+                        })}
+                        <div className="pt-2 border-t border-slate-100 dark:border-zinc-800 flex items-center justify-between text-xs font-bold">
+                          <span className="text-slate-700 dark:text-zinc-300">Total</span>
+                          <span className="text-slate-900 dark:text-white">₹{pieTotal.toLocaleString('en-IN')} (100%)</span>
+                        </div>
+                        {(() => {
+                          const top = pieData.reduce((a, b) => (b.value > a.value ? b : a), pieData[0]);
+                          const credit = pieData.find(d => d.name === "Credit");
+                          return (
+                            <p className="text-[11px] text-slate-500 dark:text-zinc-400 leading-relaxed">
+                              Largest share: <span className="font-semibold">{top.name}</span> ({pieTotal ? ((top.value / pieTotal) * 100).toFixed(1) : 0}%).
+                              {credit && credit.value > 0 ? ` Outstanding credit: ₹${credit.value.toLocaleString('en-IN')}.` : " No outstanding credit."}
+                            </p>
+                          );
+                        })()}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+
 
                 {/* Middle Row: Two Charts with Indian Rupee (₹) Labels */}
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -3474,6 +3969,7 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
                     </table>
                   </div>
                 </div>
+
               </>
             )}
 
@@ -3616,6 +4112,142 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
         );
       }
 
+case "customers":
+        return (
+          <div className="space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h1 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight">Customers</h1>
+                <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">Create customer accounts. Use them in invoices and credit tracking.</p>
+              </div>
+              <button
+                onClick={() => setIsAddCustomerOpen(true)}
+                className="flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold px-4 py-2 rounded-lg cursor-pointer"
+              >
+                <Plus size={14} /> Add Customer
+              </button>
+            </div>
+
+            {isAddCustomerOpen && (
+              <div className="bg-white dark:bg-zinc-900 rounded-xl border border-slate-200/80 dark:border-zinc-800 p-5 shadow-xs space-y-4">
+                <form onSubmit={handleSaveCustomer} className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                  <div>
+                    <label className="block text-slate-700 dark:text-zinc-300 font-semibold mb-1">Name *</label>
+                    <input required value={customerNameInput} onChange={(e) => setCustomerNameInput(e.target.value)} className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg px-3 py-2 outline-none" />
+                  </div>
+                  <div>
+                    <label className="block text-slate-700 dark:text-zinc-300 font-semibold mb-1">Phone</label>
+                    <input value={customerPhoneInput} onChange={(e) => setCustomerPhoneInput(e.target.value)} className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg px-3 py-2 outline-none" />
+                  </div>
+                  <div>
+                    <label className="block text-slate-700 dark:text-zinc-300 font-semibold mb-1">Village / City</label>
+                    <input value={customerVillageInput} onChange={(e) => setCustomerVillageInput(e.target.value)} className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg px-3 py-2 outline-none" />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-slate-700 dark:text-zinc-300 font-semibold mb-1">Address</label>
+                    <input value={customerAddressInput} onChange={(e) => setCustomerAddressInput(e.target.value)} className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg px-3 py-2 outline-none" />
+                  </div>
+                  <div>
+                    <label className="block text-slate-700 dark:text-zinc-300 font-semibold mb-1">Credit Limit</label>
+                    <input type="number" value={customerCreditLimitInput} onChange={(e) => setCustomerCreditLimitInput(e.target.value)} className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg px-3 py-2 outline-none" />
+                  </div>
+                  <div>
+                    <label className="block text-slate-700 dark:text-zinc-300 font-semibold mb-1">Status</label>
+                    <select value={customerStatusInput} onChange={(e) => setCustomerStatusInput(e.target.value as any)} className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg px-3 py-2 outline-none">
+                      <option value="ACTIVE">ACTIVE</option>
+                      <option value="INACTIVE">INACTIVE</option>
+                    </select>
+                  </div>
+                  <div className="flex items-end gap-2">
+                    <button type="submit" className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold px-4 py-2 rounded-lg cursor-pointer">Save</button>
+                    <button type="button" onClick={() => { setIsAddCustomerOpen(false); setEditingCustomerId(null); }} className="text-xs text-slate-500 px-3 py-2 cursor-pointer">Cancel</button>
+                  </div>
+                </form>
+              </div>
+            )}
+
+            <div className="bg-white dark:bg-zinc-900 rounded-xl border border-slate-200/80 dark:border-zinc-800 shadow-xs overflow-hidden">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 dark:bg-zinc-800/60 text-[11px] font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">
+                  <tr>
+                    <th className="py-2.5 px-3">Name</th>
+                    <th className="py-2.5 px-3">Phone</th>
+                    <th className="py-2.5 px-3">Village / City</th>
+                    <th className="py-2.5 px-3">Credit Limit</th>
+                    <th className="py-2.5 px-3">Status</th>
+                    <th className="py-2.5 px-3 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-50 dark:divide-zinc-800/60 text-slate-700 dark:text-zinc-300">
+                  {customers.length === 0 ? (
+                    <tr><td colSpan={6} className="py-8 text-center text-slate-400">No customers yet.</td></tr>
+                  ) : customers.map(c => (
+                    <React.Fragment key={c.id}>
+                      <tr className="cursor-pointer hover:bg-slate-50/60 dark:hover:bg-zinc-800/40" onClick={() => setExpandedCustomerId(expandedCustomerId === c.id ? null : c.id)}>
+                        <td className="py-2.5 px-3 font-semibold text-slate-900 dark:text-white">{c.name}</td>
+                        <td className="py-2.5 px-3">{c.phone || "-"}</td>
+                        <td className="py-2.5 px-3">{c.village || "-"}</td>
+                        <td className="py-2.5 px-3">₹{Number(c.creditLimit || 0).toLocaleString('en-IN')}</td>
+                        <td className="py-2.5 px-3">{c.status}</td>
+                        <td className="py-2.5 px-3 text-right" onClick={(e) => e.stopPropagation()}>
+                          <button onClick={() => { setEditingCustomerId(c.id); setIsAddCustomerOpen(true); setCustomerNameInput(c.name); setCustomerPhoneInput(c.phone || ""); setCustomerVillageInput(c.village || ""); setCustomerAddressInput(c.address || ""); setCustomerCreditLimitInput(String(c.creditLimit || 0)); setCustomerStatusInput(c.status || "ACTIVE"); }} className="p-1.5 text-slate-400 hover:text-blue-600 rounded-lg hover:bg-slate-100 cursor-pointer" title="Edit"><Pencil size={13} /></button>
+                          <button onClick={() => handleDeleteCustomer(c.id)} className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-slate-100 cursor-pointer" title="Delete"><Trash2 size={13} /></button>
+                        </td>
+                      </tr>
+                      {expandedCustomerId === c.id && (
+                        <tr>
+                          <td colSpan={6} className="p-0 bg-slate-50 dark:bg-zinc-800/40">
+                            <div className="p-4 space-y-3 text-xs">
+                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                                <div><span className="font-bold text-slate-500">Address:</span> {c.address || "-"}</div>
+                                <div><span className="font-bold text-slate-500">Credit Limit:</span> ₹{Number(c.creditLimit || 0).toLocaleString('en-IN')}</div>
+                                <div><span className="font-bold text-slate-500">Status:</span> {c.status}</div>
+                                <div><span className="font-bold text-slate-500">GSTIN:</span> {c.gstin || "-"}</div>
+                              </div>
+                              <div>
+                                <p className="font-bold text-slate-700 dark:text-zinc-200 mb-1">Transactions (Invoices):</p>
+                                {billingHistory.filter(i => (i.customer || "") === c.name || (i.customerId && i.customerId === c.id)).length === 0 ? (
+                                  <p className="text-slate-400">No transactions found.</p>
+                                ) : (
+                                  <table className="w-full text-left text-[11px]">
+                                    <thead className="text-slate-400 uppercase">
+                                      <tr>
+                                        <th className="py-1 px-2">Invoice #</th>
+                                        <th className="py-1 px-2">Date</th>
+                                        <th className="py-1 px-2">Amount</th>
+                                        <th className="py-1 px-2">Paid</th>
+                                        <th className="py-1 px-2">Balance</th>
+                                        <th className="py-1 px-2">Status</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-200 dark:divide-zinc-700">
+                                      {billingHistory.filter(i => (i.customer || "") === c.name || (i.customerId && i.customerId === c.id)).map(inv => (
+                                        <tr key={inv.id}>
+                                          <td className="py-1 px-2 font-mono">{inv.invoiceNumber}</td>
+                                          <td className="py-1 px-2">{formatInvoiceDate(inv.invoiceDate || inv.date)}</td>
+                                          <td className="py-1 px-2">₹{Number(inv.amount || 0).toLocaleString('en-IN')}</td>
+                                          <td className="py-1 px-2">₹{Number(inv.amountPaid || 0).toLocaleString('en-IN')}</td>
+                                          <td className="py-1 px-2">₹{Number(inv.balanceDue || 0).toLocaleString('en-IN')}</td>
+                                          <td className="py-1 px-2">{inv.status}</td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+        );
+
 case "sales":
       case "billing-software":
         return (
@@ -3696,22 +4328,22 @@ case "sales":
               </div>
             </div>
 
-            {/* Sub-Tabs: Invoices, Quotes, Notes, Clients, Items */}
-            <div className="flex flex-wrap gap-2 pt-1 pb-1">
+            {/* Sub-Tabs: Invoices, Quotes, Notes, Clients, Items (combined bar) */}
+            <div className="inline-flex flex-wrap items-stretch rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden shadow-xs">
               {[
                 { id: "invoices", label: `Tax Invoices (${billingHistory.length})`, icon: FileText },
                 { id: "quotes", label: `Quotations (${quotations.length})`, icon: FileEdit },
                 { id: "notes", label: `Credit/Debit Notes (${creditDebitNotes.length})`, icon: Receipt },
                 { id: "clients", label: `Client Master (${clients.length})`, icon: Users },
                 { id: "items", label: `Item Catalog (${itemsCatalog.length})`, icon: Package },
-              ].map(sub => (
+              ].map((sub, idx) => (
                 <button
                   key={sub.id}
                   onClick={() => setSalesSubTab(sub.id as any)}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
+                  className={`px-3.5 py-1.5 text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${idx > 0 ? "border-l border-slate-200 dark:border-zinc-800" : ""} ${
                     salesSubTab === sub.id
-                      ? "bg-slate-900 text-white shadow-xs"
-                      : "bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-slate-700 dark:text-zinc-300 hover:bg-slate-50"
+                      ? "bg-slate-900 text-white"
+                      : "text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-800"
                   }`}
                 >
                   <sub.icon size={13} />
@@ -3744,7 +4376,7 @@ case "sales":
 
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-mono font-bold bg-slate-100 dark:bg-zinc-800 text-slate-800 dark:text-zinc-200 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700">
-                      Invoice #{companyProfile.numberingConfig.invoicePrefix}{companyProfile.numberingConfig.invoiceNext}
+                      Invoice #{currentInvoiceNumber}
                     </span>
                     <button
                       type="button"
@@ -3801,6 +4433,21 @@ case "sales":
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          {customers.length > 0 && (
+                            <div className="sm:col-span-2">
+                              <label className="block text-slate-700 dark:text-zinc-300 font-semibold mb-1">Customer (for credit tracking)</label>
+                              <select
+                                value={invoiceCustomerId}
+                                onChange={(e) => setInvoiceCustomerId(Number(e.target.value))}
+                                className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg px-3 py-2 text-xs font-medium text-slate-800 dark:text-white outline-none focus:border-blue-500"
+                              >
+                                <option value={0}>None (walk-in / use client below)</option>
+                                {customers.map(c => (
+                                  <option key={c.id} value={c.id}>{c.name} ({c.status})</option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
                           <div className="sm:col-span-2">
                             <label className="block text-slate-700 dark:text-zinc-300 font-semibold mb-1">Customer / Client *</label>
                             <select
@@ -3851,12 +4498,23 @@ case "sales":
                             </button>
                           </div>
 
+                          <div className="sm:col-span-2 flex items-center justify-between gap-2 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 px-3 py-2 text-[11px] text-red-800 dark:text-red-300">
+                            <span className="font-semibold">Bill for previous month (adds “P” to invoice number)</span>
+                            <button
+                              type="button"
+                              onClick={() => setBillForPreviousMonth(v => !v)}
+                              className={`px-2.5 py-1 rounded-md text-[11px] font-bold border transition-all cursor-pointer ${billForPreviousMonth ? "bg-red-600 text-white border-red-600" : "bg-white text-red-700 border-red-300 hover:bg-red-100"}`}
+                            >
+                              {billForPreviousMonth ? "ON" : "OFF"}
+                            </button>
+                          </div>
+
                           <div>
                             <label className="block text-slate-700 dark:text-zinc-300 font-semibold mb-1">Invoice Date * <span className="font-normal text-slate-400">(1st of month)</span></label>
                             <input
                               type="date"
                               value={invoiceDateInput}
-                              onChange={(e) => { invoiceDatesManualRef.current = true; setInvoiceDateInput(e.target.value); }}
+                              onChange={(e) => { invoiceDatesManualRef.current = true; setInvoiceDateInput(e.target.value); const d = new Date(e.target.value); const now = new Date(); if (d.getFullYear() < now.getFullYear() || (d.getFullYear() === now.getFullYear() && d.getMonth() < now.getMonth())) setBillForPreviousMonth(true); else setBillForPreviousMonth(false); }}
                               className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-white outline-none focus:border-blue-500"
                             />
                           </div>
@@ -4705,6 +5363,16 @@ case "sales":
 
                                   {/* Right: TAX INVOICE & Meta */}
                                   <div className="text-right space-y-1 min-w-[240px]">
+                                    <div className="flex items-center justify-end gap-2 mb-1">
+                                      <span className="text-[10px] font-bold text-red-600 dark:text-red-400">Previous month bill</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => setBillForPreviousMonth(v => !v)}
+                                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition-all cursor-pointer ${billForPreviousMonth ? "bg-red-600 text-white border-red-600" : "bg-white text-red-700 border-red-300 hover:bg-red-100"}`}
+                                      >
+                                        {billForPreviousMonth ? "ON" : "OFF"}
+                                      </button>
+                                    </div>
                                     <input
                                       type="text"
                                       value={canvaInvoiceTitle}
@@ -4726,14 +5394,7 @@ case "sales":
                                     <div className="border border-slate-300 rounded-lg overflow-hidden text-xs text-left bg-slate-50/50">
                                       <div className="grid grid-cols-2 p-1.5 border-b border-slate-200">
                                         <span className="font-bold text-slate-600">Invoice No.:</span>
-                                        <input
-                                          type="text"
-                                          value={canvaCustomInvoiceNo !== "" ? canvaCustomInvoiceNo : `${companyProfile.numberingConfig.invoicePrefix}${companyProfile.numberingConfig.invoiceNext}`}
-                                          onChange={(e) => setCanvaCustomInvoiceNo(e.target.value)}
-                                          onDoubleClick={(e) => { e.stopPropagation(); (e.target as HTMLInputElement).select(); }}
-                                          className="font-mono font-bold text-slate-900 text-right bg-transparent hover:bg-blue-50/60 focus:bg-white rounded px-1 outline-none cursor-text w-full"
-                                          title="Double-click to edit invoice number"
-                                        />
+                                        <span className="font-mono font-bold text-slate-900 text-right w-full">{currentInvoiceNumber}</span>
                                       </div>
                                       <div className="grid grid-cols-2 p-1.5 border-b border-slate-200">
                                         <span className="font-semibold text-slate-600">Invoice Date:</span>
@@ -5731,6 +6392,29 @@ case "sales":
                 </div>
               </div>
 
+              {/* Payment filter tabs (invoices only) */}
+              {salesSubTab === "invoices" && (
+                <div className="flex items-center gap-2 mb-3">
+                  {[
+                    { id: "all", label: "All" },
+                    { id: "paid", label: "Full Payment Completed" },
+                    { id: "credit", label: "Credit (Unpaid/Partial)" },
+                  ].map((t) => (
+                    <button
+                      key={t.id}
+                      onClick={() => setInvoicePaymentFilter(t.id as any)}
+                      className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                        invoicePaymentFilter === t.id
+                          ? "bg-[#003153] text-white"
+                          : "bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-zinc-700"
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
               {/* Data Table */}
               <div className="overflow-x-auto">
                 {salesSubTab === "invoices" && (
@@ -5746,7 +6430,13 @@ case "sales":
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-50 dark:divide-zinc-800/60 text-slate-700 dark:text-zinc-300">
-                      {billingHistory.filter(i => (i.customer + i.invoiceNumber).toLowerCase().includes(mainSearchQuery.toLowerCase())).length === 0 ? (
+                      {billingHistory.filter(i => {
+                        const q = mainSearchQuery.toLowerCase();
+                        if (!(i.customer + i.invoiceNumber).toLowerCase().includes(q)) return false;
+                        if (invoicePaymentFilter === "paid") return i.status === "Paid";
+                        if (invoicePaymentFilter === "credit") return i.status !== "Paid";
+                        return true;
+                      }).length === 0 ? (
                         <tr>
                           <td colSpan={6} className="py-8 text-center text-slate-400">
                             <FileText size={24} className="mx-auto mb-1 text-slate-300 dark:text-zinc-600" />
@@ -5754,7 +6444,13 @@ case "sales":
                             <p className="text-[11px] text-slate-400 mt-0.5">Use the form above to generate and issue your first GST tax invoice.</p>
                           </td>
                         </tr>
-                      ) : billingHistory.filter(i => (i.customer + i.invoiceNumber).toLowerCase().includes(mainSearchQuery.toLowerCase())).map((inv) => (
+                      ) : billingHistory.filter(i => {
+                        const q = mainSearchQuery.toLowerCase();
+                        if (!(i.customer + i.invoiceNumber).toLowerCase().includes(q)) return false;
+                        if (invoicePaymentFilter === "paid") return i.status === "Paid";
+                        if (invoicePaymentFilter === "credit") return i.status !== "Paid";
+                        return true;
+                      }).map((inv) => (
                         <tr key={inv.id} className="hover:bg-slate-50/60 dark:hover:bg-zinc-800/40 transition-colors">
                           <td className="py-3.5 px-3">
                             <div className="flex items-center gap-3">
@@ -5823,6 +6519,12 @@ case "sales":
                           </td>
                           <td className="py-3.5 px-3 text-right">
                             <div className="flex items-center justify-end gap-1.5">
+                              <button onClick={() => handleMarkInvoicePaidQuick(inv.id, true)} title="Mark as Paid (Full Payment)" className="p-1.5 text-emerald-500 hover:text-emerald-700 rounded-lg hover:bg-emerald-50 transition-colors">
+                                <Check size={13} strokeWidth={2.5} />
+                              </button>
+                              <button onClick={() => handleMarkInvoicePaidQuick(inv.id, false)} title="Mark as Unpaid (Credit)" className="p-1.5 text-rose-500 hover:text-rose-700 rounded-lg hover:bg-rose-50 transition-colors">
+                                <X size={13} strokeWidth={2.5} />
+                              </button>
                               <button onClick={() => handlePreviewPdf(inv)} title="Preview Invoice" className="p-1.5 text-slate-400 hover:text-blue-600 rounded-lg hover:bg-slate-100 transition-colors">
                                 <Eye size={13} />
                               </button>
@@ -6728,8 +7430,335 @@ case "sales":
                 </table>
               </div>
             </div>
+
+          {/* CREDIT LEDGER: who has taken how much credit */}
+          <div className="bg-white dark:bg-zinc-900 rounded-xl border border-slate-200/80 dark:border-zinc-800 shadow-xs p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white">Credit Ledger (Outstanding by Customer)</h2>
+              <span className="text-[11px] text-slate-400">Unpaid invoice balances</span>
+            </div>
+            {(() => {
+              const ledger = Object.values(
+                billingHistory.reduce((acc: any, inv: any) => {
+                  const bal = Number(inv.balanceDue) || 0;
+                  if (bal <= 0) return acc;
+                  const key = inv.customerId ? `cust-${inv.customerId}` : (inv.customer || "Unknown");
+                  if (!acc[key]) acc[key] = { key, customer: inv.customer || "Unknown", customerId: inv.customerId, invoices: 0, total: 0, paid: 0, balance: 0 };
+                  acc[key].invoices += 1;
+                  acc[key].total += Number(inv.amount) || 0;
+                  acc[key].paid += Number(inv.amountPaid) || 0;
+                  acc[key].balance += bal;
+                  return acc;
+                }, {} as any)
+              ).sort((a: any, b: any) => b.balance - a.balance);
+              const totalCredit = ledger.reduce((s: number, r: any) => s + r.balance, 0);
+              if (ledger.length === 0) {
+                return (
+                  <p className="text-xs text-slate-400 py-6 text-center">No outstanding credit. All invoices are paid.</p>
+                );
+              }
+              return (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-lg p-3">
+                      <p className="text-[10px] font-semibold text-amber-700 dark:text-amber-300 uppercase">Total Credit Outstanding</p>
+                      <p className="text-lg font-bold text-amber-800 dark:text-amber-200">₹{totalCredit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</p>
+                    </div>
+                    <div className="bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg p-3">
+                      <p className="text-[10px] font-semibold text-slate-600 dark:text-zinc-300 uppercase">Customers with Credit</p>
+                      <p className="text-lg font-bold text-slate-900 dark:text-white">{ledger.length}</p>
+                    </div>
+                    <div className="bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg p-3">
+                      <p className="text-[10px] font-semibold text-slate-600 dark:text-zinc-300 uppercase">Unpaid Invoices</p>
+                      <p className="text-lg font-bold text-slate-900 dark:text-white">{ledger.reduce((s: number, r: any) => s + r.invoices, 0)}</p>
+                    </div>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="text-[11px] font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider border-b border-slate-100 dark:border-zinc-800">
+                        <tr>
+                          <th className="py-2 px-3">Customer</th>
+                          <th className="py-2 px-3">Invoices</th>
+                          <th className="py-2 px-3">Total Billed</th>
+                          <th className="py-2 px-3">Paid</th>
+                          <th className="py-2 px-3">Credit Taken (Due)</th>
+                          <th className="py-2 px-3 text-right">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-50 dark:divide-zinc-800/60 text-slate-700 dark:text-zinc-300">
+                        {ledger.map((row: any) => (
+                          <tr key={row.key} className="hover:bg-slate-50/60 dark:hover:bg-zinc-800/40">
+                            <td className="py-2.5 px-3 font-semibold text-slate-900 dark:text-white">{row.customer}</td>
+                            <td className="py-2.5 px-3">{row.invoices}</td>
+                            <td className="py-2.5 px-3">₹{row.total.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                            <td className="py-2.5 px-3 text-emerald-600">₹{row.paid.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                            <td className="py-2.5 px-3 font-bold text-rose-600">₹{row.balance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                            <td className="py-2.5 px-3 text-right">
+                              <button onClick={() => handleCollectCustomerPayment(row.customer)} className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-900 underline cursor-pointer">Collect</button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
           </div>
         );
+
+      case "credit-ledger":
+        return (() => {
+          const ledgerCustomers = (() => {
+            const map: Record<string, { key: string; customer: string; customerId?: number; phone?: string; village?: string; invoices: any[]; payments: any[] }> = {};
+            const ensure = (name: string, customerId?: number) => {
+              const key = customerId ? `cust-${customerId}` : `name-${name}`;
+              if (!map[key]) {
+                const c = customers.find(x => x.id === customerId) || customers.find(x => x.name === name);
+                map[key] = { key, customer: name, customerId, phone: c?.phone, village: c?.village, invoices: [], payments: [] };
+              }
+              return map[key];
+            };
+            billingHistory.forEach(inv => {
+              const name = inv.customer || "Unknown";
+              const rec = ensure(name, inv.customerId);
+              rec.invoices.push(inv);
+            });
+            payments.forEach(p => {
+              if (p.type !== "Inflow") return;
+              const name = p.party || "";
+              if (!name) return;
+              // only customers that have invoices or are in customers list
+              const exists = customers.some(c => c.name === name) || billingHistory.some(i => i.customer === name);
+              if (!exists) return;
+              const rec = ensure(name, customers.find(c => c.name === name)?.id);
+              rec.payments.push(p);
+            });
+            return Object.values(map).sort((a, b) => {
+              const oa = a.invoices.reduce((s, i) => s + (Number(i.balanceDue) || 0), 0);
+              const ob = b.invoices.reduce((s, i) => s + (Number(i.balanceDue) || 0), 0);
+              return ob - oa;
+            });
+          })();
+
+          const totalOutstanding = ledgerCustomers.reduce((s, c) => s + c.invoices.reduce((ss, i) => ss + (Number(i.balanceDue) || 0), 0), 0);
+          const totalBilled = ledgerCustomers.reduce((s, c) => s + c.invoices.reduce((ss, i) => ss + (Number(i.amount) || 0), 0), 0);
+          const totalCollected = ledgerCustomers.reduce((s, c) => s + c.invoices.reduce((ss, i) => ss + (Number(i.amountPaid) || 0), 0), 0);
+          const totalCustomers = ledgerCustomers.length;
+
+          const barData = ledgerCustomers.slice(0, 8).map(c => ({
+            name: c.customer.length > 12 ? c.customer.slice(0, 12) + "…" : c.customer,
+            outstanding: c.invoices.reduce((s, i) => s + (Number(i.balanceDue) || 0), 0)
+          }));
+
+          const monthlyData = (() => {
+            const months: { key: string; name: string }[] = [];
+            const now = new Date();
+            for (let i = 5; i >= 0; i--) {
+              const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+              months.push({ key: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`, name: ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][d.getMonth()] });
+            }
+            return months.map(m => {
+              const credit = billingHistory.filter(inv => (inv.invoiceDate || inv.date || "").startsWith(m.key)).reduce((s, inv) => s + (Number(inv.amount) || 0) - (Number(inv.amountPaid) || 0) + (Number(inv.amountPaid) || 0) ? 0 : 0, 0);
+              // simpler: credit taken = amount - amountPaid at invoice time (approximated by balanceDue + collected payments). Use balanceDue for outstanding.
+              const taken = billingHistory.filter(inv => (inv.invoiceDate || inv.date || "").startsWith(m.key)).reduce((s, inv) => s + (Number(inv.amount) || 0), 0);
+              const collected = payments.filter(p => p.type === "Inflow" && (p.date || "").startsWith(m.key)).reduce((s, p) => s + (Number(p.amount) || 0), 0);
+              return { name: m.name, Billed: taken, Collected: collected };
+            });
+          })();
+
+          return (
+            <div className="space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <h1 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight">Credit Ledger</h1>
+                  <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">Who has taken credit, how much, down payments, and outstanding balances</p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 rounded-xl p-4">
+                  <p className="text-[10px] font-semibold text-rose-700 dark:text-rose-300 uppercase">Total Outstanding</p>
+                  <p className="text-2xl font-bold text-rose-800 dark:text-rose-200">₹{totalOutstanding.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</p>
+                </div>
+                <div className="bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl p-4">
+                  <p className="text-[10px] font-semibold text-slate-600 dark:text-zinc-300 uppercase">Customers with Credit</p>
+                  <p className="text-2xl font-bold text-slate-900 dark:text-white">{totalCustomers}</p>
+                </div>
+                <div className="bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-xl p-4">
+                  <p className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 uppercase">Total Collected</p>
+                  <p className="text-2xl font-bold text-emerald-800 dark:text-emerald-200">₹{totalCollected.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</p>
+                </div>
+                <div className="bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 rounded-xl p-4">
+                  <p className="text-[10px] font-semibold text-blue-700 dark:text-blue-300 uppercase">Total Billed</p>
+                  <p className="text-2xl font-bold text-blue-800 dark:text-blue-200">₹{totalBilled.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="bg-white dark:bg-zinc-900 rounded-xl border border-slate-200/80 dark:border-zinc-800 p-5 shadow-xs">
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-white mb-3">Outstanding by Customer</h2>
+                  <div className="h-64">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={barData} layout="vertical" margin={{ top: 4, right: 16, left: 8, bottom: 4 }}>
+                        <CartesianGrid strokeDasharray="3 3" horizontal={false} />
+                        <XAxis type="number" tick={{ fontSize: 10 }} />
+                        <YAxis type="category" dataKey="name" tick={{ fontSize: 10 }} width={90} />
+                        <Tooltip formatter={(v: any) => `₹${Number(v).toLocaleString('en-IN')}`} />
+                        <Bar dataKey="outstanding" fill="#ef4444" radius={[0, 6, 6, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+                <div className="bg-white dark:bg-zinc-900 rounded-xl border border-slate-200/80 dark:border-zinc-800 p-5 shadow-xs">
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-white mb-3">Billed vs Collected (Last 6 Months)</h2>
+                  <div className="h-64">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={monthlyData} margin={{ top: 4, right: 16, left: 0, bottom: 4 }}>
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="name" tick={{ fontSize: 10 }} />
+                        <YAxis tick={{ fontSize: 10 }} />
+                        <Tooltip formatter={(v: any) => `₹${Number(v).toLocaleString('en-IN')}`} />
+                        <Legend />
+                        <Bar dataKey="Billed" fill="#3b82f6" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="Collected" fill="#10b981" radius={[4, 4, 0, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-4">
+                {ledgerCustomers.length === 0 && (
+                  <p className="text-xs text-slate-400 py-6 text-center">No customers with credit yet.</p>
+                )}
+                {ledgerCustomers.map(c => {
+                  const custOutstanding = c.invoices.reduce((s: number, i: any) => s + (Number(i.balanceDue) || 0), 0);
+                  const paymentRows = (c.payments || []).filter((p: any) => (Number(p.amount) || 0) > 0);
+                  // build table rows: credit rows from invoices, then payment rows
+                  const rows: any[] = [];
+                  c.invoices.forEach((inv: any) => {
+                    rows.push({ type: "Credit", invoice: inv });
+                  });
+                  paymentRows.forEach((p: any) => {
+                    rows.push({ type: "Payment", payment: p });
+                  });
+                  // sort by date
+                  rows.sort((a, b) => {
+                    const da = a.type === "Credit" ? (a.invoice.invoiceDate || a.invoice.date || "") : (a.payment.date || "");
+                    const db = b.type === "Credit" ? (b.invoice.invoiceDate || b.invoice.date || "") : (b.payment.date || "");
+                    return new Date(da).getTime() - new Date(db).getTime();
+                  });
+                  const inputVal = collectAmountByCustomer[c.customer] || "";
+                  return (
+                    <div key={c.key} className="bg-white dark:bg-zinc-900 rounded-xl border border-rose-200/60 dark:border-rose-900/40 shadow-xs overflow-hidden">
+                      {/* Header */}
+                      <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 dark:border-zinc-800 cursor-pointer" onClick={() => setExpandedCreditLedgerCustomer(expandedCreditLedgerCustomer === c.key ? null : c.key)}>
+                        <div className="flex items-center gap-3">
+                          <ChevronDown size={16} className={`text-slate-400 transition-transform ${expandedCreditLedgerCustomer === c.key ? "rotate-180" : ""}`} />
+                          <div>
+                            <p className="text-sm font-bold text-slate-900 dark:text-white">{c.customer}</p>
+                            <p className="text-[11px] text-slate-500 dark:text-zinc-400">{c.phone || "-"}</p>
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <p className="text-base font-bold text-rose-600">₹{custOutstanding.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</p>
+                          <span className="inline-block mt-0.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">Outstanding</span>
+                        </div>
+                      </div>
+                      {expandedCreditLedgerCustomer === c.key && (
+                        <>
+                      {/* Table */}
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead className="text-[11px] font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider border-b border-slate-100 dark:border-zinc-800 bg-slate-50/60 dark:bg-zinc-800/40">
+                            <tr>
+                              <th className="py-2 px-3">Invoice #</th>
+                              <th className="py-2 px-3">Date</th>
+                              <th className="py-2 px-3">Bill Total</th>
+                              <th className="py-2 px-3">Down Payment</th>
+                              <th className="py-2 px-3">Credit Taken</th>
+                              <th className="py-2 px-3">Sale Outstanding</th>
+                              <th className="py-2 px-3">Type</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-50 dark:divide-zinc-800/60 text-slate-700 dark:text-zinc-300">
+                            {rows.map((r, idx) => {
+                              if (r.type === "Credit") {
+                                const inv = r.invoice;
+                                const billTotal = Number(inv.amount) || 0;
+                                const down = Number(inv.amountPaid) || 0;
+                                const credit = Number(inv.balanceDue) || 0;
+                                return (
+                                  <tr key={`c-${inv.id}-${idx}`} className="hover:bg-slate-50/60 dark:hover:bg-zinc-800/40">
+                                    <td className="py-2.5 px-3 text-blue-600 underline font-medium">{inv.invoiceNumber || "-"}</td>
+                                    <td className="py-2.5 px-3">{formatInvoiceDate(inv.invoiceDate || inv.date)}</td>
+                                    <td className="py-2.5 px-3">₹{billTotal.toLocaleString('en-IN')}</td>
+                                    <td className="py-2.5 px-3 text-emerald-600">₹{down.toLocaleString('en-IN')}</td>
+                                    <td className="py-2.5 px-3">₹{credit.toLocaleString('en-IN')}</td>
+                                    <td className="py-2.5 px-3 font-bold text-rose-600">₹{credit.toLocaleString('en-IN')}</td>
+                                    <td className="py-2.5 px-3"><span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">Credit</span></td>
+                                  </tr>
+                                );
+                              }
+                              const p = r.payment;
+                              const amt = Number(p.amount) || 0;
+                              return (
+                                <tr key={`p-${p.id}-${idx}`} className="hover:bg-slate-50/60 dark:hover:bg-zinc-800/40">
+                                  <td className="py-2.5 px-3 text-slate-400">_</td>
+                                  <td className="py-2.5 px-3">{formatInvoiceDate(p.date)}</td>
+                                  <td className="py-2.5 px-3 text-slate-400">—</td>
+                                  <td className="py-2.5 px-3 text-slate-400">—</td>
+                                  <td className="py-2.5 px-3 text-emerald-600">₹{-amt}</td>
+                                  <td className="py-2.5 px-3 font-bold text-emerald-600">₹{-amt} Paid</td>
+                                  <td className="py-2.5 px-3"><span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">Payment</span></td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                      <div className="flex items-center justify-end px-4 py-2 border-t border-slate-100 dark:border-zinc-800 bg-slate-50/60 dark:bg-zinc-800/40">
+                        <span className="text-[11px] font-semibold text-slate-600 dark:text-zinc-300">Current Outstanding Balance: <span className="text-rose-600 font-bold">₹{custOutstanding.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span></span>
+                      </div>
+                      {/* Collect Payment section */}
+                      <div className="bg-emerald-50/70 dark:bg-emerald-950/20 border-t border-emerald-200 dark:border-emerald-900/40 px-4 py-3">
+                        <div className="flex items-center justify-between mb-2">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-emerald-600 font-bold">₹</span>
+                            <span className="text-sm font-bold text-slate-900 dark:text-white">Collect Payment</span>
+                          </div>
+                          <span className="text-[11px] font-semibold text-rose-600">Outstanding: ₹{custOutstanding.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <div className="relative flex-1">
+                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-emerald-600 font-bold text-xs">₹</span>
+                            <input
+                              type="number"
+                              placeholder={`Max ₹${custOutstanding.toFixed(0)}`}
+                              value={inputVal}
+                              onChange={(e) => setCollectAmountByCustomer(prev => ({ ...prev, [c.customer]: e.target.value }))}
+                              className="w-full bg-white dark:bg-zinc-800 border border-emerald-300 dark:border-emerald-700 rounded-lg pl-7 pr-3 py-2 text-xs text-slate-800 dark:text-white outline-none focus:border-emerald-500"
+                            />
+                          </div>
+                          <button
+                            onClick={() => handleCollectCustomerPaymentAmount(c.customer, inputVal || String(custOutstanding))}
+                            className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-4 py-2 rounded-lg shadow-xs cursor-pointer"
+                          >
+                            Collect Payment
+                          </button>
+                        </div>
+                      </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()
 
       case "compliance-tracker":
         return (
@@ -6755,6 +7784,11 @@ case "sales":
             <div className="bg-white dark:bg-zinc-900 rounded-xl border border-slate-200/80 dark:border-zinc-800 shadow-xs p-5 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <h2 className="text-sm font-bold text-slate-900 dark:text-white">Statutory Deadlines & Filing Tasks</h2>
+                <div className="flex items-center gap-3 text-[10px] font-semibold text-slate-500 dark:text-zinc-400">
+                  <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" /> Completed</span>
+                  <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-rose-500" /> Missed</span>
+                  <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-amber-400" /> Ongoing</span>
+                </div>
                 <div className="flex items-center gap-2">
                   <div className="relative">
                     <Search size={13} className="absolute left-3 top-2.5 text-slate-400" />
@@ -6773,44 +7807,80 @@ case "sales":
                 <table className="w-full text-left text-xs">
                   <thead className="text-[11px] font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider border-b border-slate-100 dark:border-zinc-800">
                     <tr>
-                      <th className="py-3 px-3">Compliance Title :</th>
-                      <th className="py-3 px-3">Statutory Due :</th>
-                      <th className="py-3 px-3">Authority :</th>
-                      <th className="py-3 px-3">Status :</th>
-                      <th className="py-3 px-3">Verification :</th>
+                      <th className="py-3 px-3 sticky left-0 bg-white dark:bg-zinc-900 z-10">Compliance Title</th>
+                      {MONTH_NAMES.map((m) => (
+                        <th key={m} className="py-3 px-1 text-center w-9">{m}</th>
+                      ))}
+                      <th className="py-3 px-3 text-center">Current Month ({new Date().toLocaleString('default', { month: 'long' })})</th>
+                      <th className="py-3 px-3">Verification</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-50 dark:divide-zinc-800/60 text-slate-700 dark:text-zinc-300">
-                    {complianceTasks.filter(t => t.title.toLowerCase().includes(mainSearchQuery.toLowerCase())).map((task) => (
-                      <tr key={task.id} className="hover:bg-slate-50/60 dark:hover:bg-zinc-800/40 transition-colors">
-                        <td className="py-3.5 px-3">
-                          <span className="font-semibold text-slate-900 dark:text-white block">{task.title}</span>
-                          <span className="text-[11px] text-slate-400">{task.description}</span>
-                        </td>
-                        <td className="py-3.5 px-3 font-medium text-slate-700 dark:text-zinc-300">
-                          {task.dueDate}
-                        </td>
-                        <td className="py-3.5 px-3 font-mono font-semibold text-blue-600">
-                          {task.authority}
-                        </td>
-                        <td className="py-3.5 px-3">
-                          <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
-                            task.status === "Complied"
-                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                              : task.status === "Action Required"
-                              ? "bg-rose-50 text-rose-700 border border-rose-200"
-                              : "bg-blue-50 text-blue-700 border border-blue-200"
-                          }`}>
-                            {task.status}
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-3">
-                          <span className="text-emerald-600 font-semibold flex items-center gap-1 text-[11px]">
-                            <CheckCircle2 size={13} /> {task.verifiedBy || "CA / Tax Admin"}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
+                    {complianceTasks.filter(t => t.title.toLowerCase().includes(mainSearchQuery.toLowerCase())).map((task) => {
+                      const curMonthIdx = new Date().getMonth();
+                      const cycleMonth = (idx: number) => {
+                        const cur = task.months?.[idx] || null;
+                        const next = cur === null ? "pending" : cur === "pending" ? "done" : null;
+                        const updated = (task.months || Array(12).fill(null)).slice();
+                        updated[idx] = next;
+                        const updatedTasks = complianceTasks.map(tt => tt.id === task.id ? { ...tt, months: updated } : tt);
+                        setComplianceTasks(updatedTasks);
+                        saveAllData({ complianceTasks: updatedTasks });
+                      };
+                      const monthBox = (idx: number, small = false) => {
+                        const v = task.months?.[idx];
+                        const cls = v === "done"
+                          ? "bg-emerald-500 border-emerald-600"
+                          : v === "pending"
+                          ? "bg-rose-500 border-rose-600"
+                          : "bg-slate-100 dark:bg-zinc-800 border-slate-200 dark:border-zinc-700";
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => cycleMonth(idx)}
+                            title={`${MONTH_NAMES[idx]}: ${v || "not entered"}`}
+                            className={`${small ? "w-6 h-6" : "w-7 h-7"} rounded-md border ${cls} cursor-pointer hover:opacity-80 transition-all`}
+                          />
+                        );
+                      };
+                      return (
+                        <tr key={task.id} className="hover:bg-slate-50/60 dark:hover:bg-zinc-800/40 transition-colors">
+                          <td className="py-3.5 px-3 sticky left-0 bg-white dark:bg-zinc-900 z-10">
+                            <span className="font-semibold text-slate-900 dark:text-white block">{task.title}</span>
+                          </td>
+                          {Array.from({ length: 12 }, (_, i) => (
+                            <td key={i} className="py-3.5 px-1 text-center">
+                              {monthBox(i, true)}
+                            </td>
+                          ))}
+                          <td className="py-3.5 px-3 text-center">
+                            <button
+                              type="button"
+                              onClick={() => cycleMonth(curMonthIdx)}
+                              title={`${MONTH_NAMES[curMonthIdx]}: ${task.months?.[curMonthIdx] || "ongoing"}`}
+                              className={`min-w-[72px] px-2 py-1 rounded-md border text-[10px] font-bold cursor-pointer hover:opacity-80 transition-all ${
+                                task.months?.[curMonthIdx] === "done"
+                                  ? "bg-emerald-500 border-emerald-600 text-white"
+                                  : task.months?.[curMonthIdx] === "pending"
+                                  ? "bg-rose-500 border-rose-600 text-white"
+                                  : "bg-amber-400 border-amber-500 text-amber-950"
+                              }`}
+                            >
+                              {task.months?.[curMonthIdx] === "done"
+                                ? "Completed"
+                                : task.months?.[curMonthIdx] === "pending"
+                                ? "Missed"
+                                : "Ongoing"}
+                            </button>
+                          </td>
+                          <td className="py-3.5 px-3">
+                            <span className="text-emerald-600 font-semibold flex items-center gap-1 text-[11px]">
+                              <CheckCircle2 size={13} /> {task.verifiedBy || "CA / Tax Admin"}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -7668,15 +8738,16 @@ case "sales":
       title: "MAIN",
       items: [
         { id: "home", label: "DASHBOARD", icon: Home },
+        { id: "customers", label: "CUSTOMERS", icon: Users },
         { id: "sales", label: "SALES", icon: CreditCard },
         { id: "purchases", label: "PURCHASES", icon: ShoppingCart },
-        { id: "expenses", label: "EXPENSES", icon: DollarSign },
       ],
     },
     {
       title: "CONFIGURATION",
       items: [
         { id: "payments-tracker", label: "PAYMENTS", icon: Wallet },
+        { id: "credit-ledger", label: "CREDIT LEDGER", icon: History },
         { id: "compliance-tracker", label: "COMPLIANCE", icon: FileText },
         { id: "payroll", label: "PAYROLL", icon: Users },
         { id: "documents", label: "DOCUMENTS", icon: Folder },
@@ -8271,6 +9342,77 @@ case "sales":
         <main className="flex-1 overflow-y-auto px-6 sm:px-8 py-5 bg-slate-50/70 dark:bg-zinc-950 rounded-tl-[28px] shadow-sm">
           {renderContent()}
         </main>
+
+        {/* Monthly Financial Pie Chart Full-Screen Modal */}
+        {pieModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={() => setPieModalOpen(false)}>
+            <div className="bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl w-full max-w-5xl max-h-[90vh] overflow-auto p-6" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white">Monthly Financial Breakdown — {pieSelected || "All"}</h2>
+                <button onClick={() => setPieModalOpen(false)} className="text-slate-400 hover:text-slate-700 dark:hover:text-white text-xl cursor-pointer">✕</button>
+              </div>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div className="h-80">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie
+                        data={pieData}
+                        dataKey="value"
+                        nameKey="name"
+                        cx="50%"
+                        cy="50%"
+                        outerRadius={120}
+                        onClick={(d) => setPieSelected(d.name)}
+                        style={{ cursor: "pointer" }}
+                        label={(props) => `${props.name} ${((props.value / pieTotal) * 100).toFixed(1)}%`}
+                      >
+                        {pieData.map((d, i) => (
+                          <Cell key={i} fill={d.color} />
+                        ))}
+                      </Pie>
+                      <Tooltip formatter={(v) => `₹${Number(v).toLocaleString('en-IN')}`} />
+                      <Legend />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </div>
+                <div className="space-y-3 overflow-auto max-h-80">
+                  <p className="text-sm font-bold text-slate-900 dark:text-white">{pieSelected || "Select a slice"} details</p>
+                  {pieSelected && (() => {
+                    const d = pieData.find(x => x.name === pieSelected);
+                    if (!d) return <p className="text-xs text-slate-400">No data.</p>;
+                    if (d.name === "Payroll") {
+                      return (
+                        <table className="w-full text-xs">
+                          <thead className="text-slate-400 uppercase text-[10px]"><tr><th className="py-1 text-left">Employee</th><th className="py-1 text-right">Net Salary</th></tr></thead>
+                          <tbody className="divide-y divide-slate-100 dark:divide-zinc-800">
+                            {d.details.map((e, i) => (
+                              <tr key={i}><td className="py-1">{e.name || e.employeeName || "-"}</td><td className="py-1 text-right">₹{Number(e.netSalary || 0).toLocaleString('en-IN')}</td></tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      );
+                    }
+                    return (
+                      <table className="w-full text-xs">
+                        <thead className="text-slate-400 uppercase text-[10px]"><tr><th className="py-1 text-left">Ref</th><th className="py-1 text-left">Party</th><th className="py-1 text-right">Amount</th></tr></thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-zinc-800">
+                          {d.details.map((r, i) => (
+                            <tr key={i}>
+                              <td className="py-1">{r.invoiceNumber || r.id || r.ref || "-"}</td>
+                              <td className="py-1">{r.customer || r.party || r.title || "-"}</td>
+                              <td className="py-1 text-right">₹{Number(r.amount || r.balanceDue || 0).toLocaleString('en-IN')}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    );
+                  })()}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
       </div>
 
 
@@ -8938,7 +10080,7 @@ case "sales":
                   <h3 className="font-bold text-xl text-gray-800 dark:text-white flex items-center gap-2">
                     <FileText size={20} className="text-blue-600" /> Generate GST Tax Invoice
                   </h3>
-                  <p className="text-xs text-gray-500 mt-0.5">Invoice #{companyProfile.numberingConfig.invoicePrefix}{companyProfile.numberingConfig.invoiceNext}</p>
+                  <p className="text-xs text-gray-500 mt-0.5">Invoice #{currentInvoiceNumber}</p>
                 </div>
                 <button onClick={() => setIsCreateInvoiceOpen(false)} className="text-gray-400 hover:text-gray-600"><X size={20} /></button>
               </div>
