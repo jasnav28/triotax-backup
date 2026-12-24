@@ -422,7 +422,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({ isAdminAuth, onLogin, onLo
 
   const handleTaskStatusChange = (taskId: string, newStatus: string) => {
     setEditComplianceTasks(prev =>
-      prev.map(t => (t.id === taskId ? { ...t, status: newStatus } : t))
+      prev.map(t => {
+        if (t.id !== taskId) return t;
+        const months = Array.isArray(t.months) && t.months.length === 12 ? [...t.months] : Array(12).fill(null);
+        const curMonthIdx = new Date().getMonth();
+        if (newStatus === "Done/Completed") months[curMonthIdx] = "done";
+        else if (newStatus === "Ongoing") months[curMonthIdx] = null;
+        else if (newStatus === "Due") months[curMonthIdx] = "pending";
+        return { ...t, status: newStatus, months };
+      })
     );
   };
 
@@ -432,7 +440,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ isAdminAuth, onLogin, onLo
         if (t.id !== taskId) return t;
         const months = Array.isArray(t.months) && t.months.length === 12 ? [...t.months] : Array(12).fill(null);
         const cur = months[idx];
-        months[idx] = cur === null ? "pending" : cur === "pending" ? "done" : null;
+        months[idx] = cur === null ? "done" : cur === "done" ? "pending" : null;
         return { ...t, months };
       })
     );

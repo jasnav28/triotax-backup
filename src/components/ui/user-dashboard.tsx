@@ -7820,7 +7820,7 @@ case "sales":
                       const curMonthIdx = new Date().getMonth();
                       const cycleMonth = (idx: number) => {
                         const cur = task.months?.[idx] || null;
-                        const next = cur === null ? "pending" : cur === "pending" ? "done" : null;
+                        const next = cur === null ? "done" : cur === "done" ? "pending" : null;
                         const updated = (task.months || Array(12).fill(null)).slice();
                         updated[idx] = next;
                         const updatedTasks = complianceTasks.map(tt => tt.id === task.id ? { ...tt, months: updated } : tt);
