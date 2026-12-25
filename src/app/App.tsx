@@ -7129,15 +7129,41 @@ export default function App() {
 
   const handleUserLogin = (username?: string, _password?: string) => {
     if (!username) return;
+    let loginResult: any = null;
+    try {
+      loginResult = JSON.parse(localStorage.getItem("triotax_login_result") || "null");
+    } catch {}
+    const isStaffLogin = loginResult?.accountType === "staff" && !!loginResult?.ownerUsername;
+    const workspaceUser = isStaffLogin ? loginResult.ownerUsername : username;
     setIsUserAuth(true);
     try {
       localStorage.setItem("triotax_is_user_auth", "true");
-      localStorage.setItem("triotax_logged_in_user", username);
+      localStorage.setItem("triotax_logged_in_user", workspaceUser);
       localStorage.removeItem("triotax_logged_out");
+      if (isStaffLogin) {
+        localStorage.setItem("triotax_web_staff_mode", "true");
+        localStorage.setItem("triotax_web_staff_name", loginResult.fullName || loginResult.username || "");
+        localStorage.setItem("triotax_web_staff_role", loginResult.role || "");
+        localStorage.setItem("triotax_web_staff_username", loginResult.username || "");
+        localStorage.setItem("triotax_web_staff_owner", workspaceUser);
+        if (Array.isArray(loginResult.permissions)) {
+          localStorage.setItem("triotax_web_staff_permissions", JSON.stringify(loginResult.permissions));
+        } else {
+          localStorage.removeItem("triotax_web_staff_permissions");
+        }
+      } else {
+        localStorage.removeItem("triotax_web_staff_mode");
+        localStorage.removeItem("triotax_web_staff_name");
+        localStorage.removeItem("triotax_web_staff_role");
+        localStorage.removeItem("triotax_web_staff_username");
+        localStorage.removeItem("triotax_web_staff_owner");
+        localStorage.removeItem("triotax_web_staff_permissions");
+      }
+      localStorage.removeItem("triotax_login_result");
     } catch {}
-    setUsername(username);
+    setUsername(workspaceUser);
     setUserTab("home");
-    window.history.pushState(null, "", `/${username}-user/home`);
+    window.history.pushState(null, "", `/${workspaceUser}-user/home`);
     setActivePage("user");
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -7189,6 +7215,12 @@ export default function App() {
       localStorage.removeItem("triotax_is_user_auth");
       localStorage.removeItem("triotax_is_staff_auth");
       localStorage.removeItem("triotax_logged_in_user");
+      localStorage.removeItem("triotax_web_staff_mode");
+      localStorage.removeItem("triotax_web_staff_name");
+      localStorage.removeItem("triotax_web_staff_role");
+      localStorage.removeItem("triotax_web_staff_username");
+      localStorage.removeItem("triotax_web_staff_owner");
+      localStorage.removeItem("triotax_web_staff_permissions");
       localStorage.setItem("triotax_logged_out", "true");
     } catch {}
     window.history.pushState(null, "", "/login");

@@ -233,6 +233,10 @@ export const SignInCard = ({
         body: JSON.stringify({ username, password }),
       });
       if (resp.ok) {
+        try {
+          const loginResult = await resp.json().catch(() => ({}));
+          localStorage.setItem("triotax_login_result", JSON.stringify(loginResult));
+        } catch {}
         if (onLogin) onLogin(username, password);
         return;
       } else {
@@ -249,6 +253,9 @@ export const SignInCard = ({
           (u: any) => u.username === username.toLowerCase().replace(/\s+/g, "") && u.password === password
         );
         if (found) {
+          try {
+            localStorage.setItem("triotax_login_result", JSON.stringify({ success: true, username: found.username, role: "USER", accountType: "owner" }));
+          } catch {}
           if (onLogin) onLogin(username, password);
           return;
         }

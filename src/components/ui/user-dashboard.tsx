@@ -1117,6 +1117,177 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({ onLogout, username
   };
 
   const [activeTab, setActiveTab] = useState(normalizeTab(initialTab));
+
+  // ─────────────────────────────────────────────────────────────
+  // ROLE-BASED ACCESS CONTROL (STAFF ACCOUNTS MANAGED FROM OWNER APP)
+  // ─────────────────────────────────────────────────────────────
+  const ALL_DASHBOARD_TAB_IDS = [
+    "home",
+    "customers",
+    "sales",
+    "purchases",
+    "payments-tracker",
+    "credit-ledger",
+    "compliance-tracker",
+    "payroll",
+    "documents",
+    "reports",
+    "company-profile",
+    "settings",
+  ];
+  const DEFAULT_ROLE_TAB_ACCESS: Record<string, string[]> = {
+    administrator: ["payroll", "customers"],
+    accounting: ALL_DASHBOARD_TAB_IDS.filter((t) => t !== "company-profile" && t !== "settings"),
+    sales: ["sales", "credit-ledger", "documents", "customers", "purchases"],
+    financial: [
+      "home",
+      "sales",
+      "purchases",
+      "payments-tracker",
+      "credit-ledger",
+      "compliance-tracker",
+      "reports",
+      "documents",
+    ],
+  };
+  const getRoleDefaults = (role: string) => {
+    const key = String(role || "").trim().toLowerCase();
+    return [...(DEFAULT_ROLE_TAB_ACCESS[key] || DEFAULT_ROLE_TAB_ACCESS.accounting)];
+  };
+  const isWebStaff = (() => {
+    try {
+      return typeof window !== "undefined" && localStorage.getItem("triotax_web_staff_mode") === "true";
+    } catch {
+      return false;
+    }
+  })();
+  const staffUsername = (() => {
+    try {
+      return (typeof window !== "undefined" && localStorage.getItem("triotax_web_staff_username")) || "";
+    } catch {
+      return "";
+    }
+  })();
+  const staffOwner = (() => {
+    try {
+      return (typeof window !== "undefined" && localStorage.getItem("triotax_web_staff_owner")) || username;
+    } catch {
+      return username;
+    }
+  })();
+  const [staffDisplayName, setStaffDisplayName] = useState<string>(() => {
+    try {
+      return (typeof window !== "undefined" && localStorage.getItem("triotax_web_staff_name")) || "";
+    } catch {
+      return "";
+    }
+  });
+  const [staffRole, setStaffRole] = useState<string>(() => {
+    try {
+      return (typeof window !== "undefined" && localStorage.getItem("triotax_web_staff_role")) || "";
+    } catch {
+      return "";
+    }
+  });
+  const [staffPermissions, setStaffPermissions] = useState<string[]>(() => {
+    if (!isWebStaff) return ALL_DASHBOARD_TAB_IDS;
+    try {
+      const saved = localStorage.getItem("triotax_web_staff_permissions");
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+      const r = localStorage.getItem("triotax_web_staff_role") || "";
+      return getRoleDefaults(r);
+    } catch {
+      return getRoleDefaults("");
+    }
+  });
+  const [lockedNotice, setLockedNotice] = useState<string>("");
+
+  const isTabAllowed = (tabId: string) => {
+    if (!isWebStaff) return true;
+    const normalized = normalizeTab(tabId);
+    return staffPermissions.includes(normalized);
+  };
+
+  const firstAllowedTab = isWebStaff
+    ? (ALL_DASHBOARD_TAB_IDS.find((id) => staffPermissions.includes(id)) || "")
+    : "home";
+
+  const showLockedToast = (label: string) => {
+    setLockedNotice(`${label} is locked by the business owner.`);
+    window.setTimeout(() => {
+      setLockedNotice((prev) => (prev === `${label} is locked by the business owner.` ? "" : prev));
+    }, 3200);
+  };
+
+  // Sync live role & tab permissions for logged-in staff from backend
+  useEffect(() => {
+    if (!isWebStaff || !staffUsername || !staffOwner) return;
+    let cancelled = false;
+    const syncPermissions = async () => {
+      try {
+        let base = (import.meta as any).env?.VITE_API_URL || "https://triotax-backend-production.up.railway.app";
+        base = base.trim().replace(/\/+$/, "").replace(/\/api$/, "");
+        let staffRec: any = null;
+        const meResp = await fetch(
+          `${base}/api/staff/me?username=${encodeURIComponent(staffUsername)}&owner=${encodeURIComponent(staffOwner)}`
+        );
+        if (meResp.ok) {
+          const data = await meResp.json().catch(() => null);
+          staffRec = data?.staff || null;
+        } else if (meResp.status === 404) {
+          const listResp = await fetch(`${base}/api/staff?owner=${encodeURIComponent(staffOwner)}`);
+          if (listResp.ok) {
+            const listData = await listResp.json().catch(() => null);
+            const list = Array.isArray(listData?.staff) ? listData.staff : [];
+            staffRec = list.find(
+              (s: any) => String(s?.username || "").toLowerCase() === staffUsername.toLowerCase()
+            );
+          }
+        }
+        if (cancelled || !staffRec) return;
+        if (staffRec.status && staffRec.status !== "approved") {
+          alert("Your web platform access has been revoked by the business owner.");
+          onLogout();
+          return;
+        }
+        const nextRole = staffRec.role || staffRole;
+        const nextPerms = Array.isArray(staffRec.permissions)
+          ? staffRec.permissions
+          : getRoleDefaults(nextRole);
+        const nextName = staffRec.fullName || staffRec.username || staffDisplayName;
+        setStaffRole(nextRole);
+        setStaffDisplayName(nextName);
+        setStaffPermissions(nextPerms);
+        try {
+          localStorage.setItem("triotax_web_staff_role", nextRole);
+          localStorage.setItem("triotax_web_staff_name", nextName);
+          localStorage.setItem("triotax_web_staff_permissions", JSON.stringify(nextPerms));
+        } catch {}
+      } catch {
+        // Keep cached permissions while offline
+      }
+    };
+    syncPermissions();
+    const timer = window.setInterval(syncPermissions, 30000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [isWebStaff, staffUsername, staffOwner]);
+
+  // Redirect staff landing on a locked tab to their first allowed tab
+  useEffect(() => {
+    if (!isWebStaff) return;
+    if (firstAllowedTab && !staffPermissions.includes(normalizeTab(activeTab))) {
+      setActiveTab(firstAllowedTab);
+      if (firstAllowedTab !== "company-profile" && firstAllowedTab !== "settings") {
+        window.history.replaceState(null, "", `/${username}-user/${firstAllowedTab}`);
+      }
+    }
+  }, [isWebStaff, staffPermissions, firstAllowedTab]);
   const [salesSubTab, setSalesSubTab] = useState<"invoices" | "quotes" | "notes" | "clients" | "items">("invoices");
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
@@ -1790,8 +1961,14 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
   // --- Payrolls State ---
   const [employees, setEmployees] = useState<any[]>([]);
   const [isAddEmpOpen, setIsAddEmpOpen] = useState(false);
+  const [empId, setEmpId] = useState("");
   const [empName, setEmpName] = useState("");
   const [empRole, setEmpRole] = useState("");
+  const [empDepartment, setEmpDepartment] = useState("");
+  const [empJoiningDate, setEmpJoiningDate] = useState("");
+  const [empPfEsi, setEmpPfEsi] = useState(false);
+  const [empPfUan, setEmpPfUan] = useState("");
+  const [empEsiIp, setEmpEsiIp] = useState("");
   const [empBasic, setEmpBasic] = useState<number | "">("");
   const [empHra, setEmpHra] = useState<number | "">("");
   const [empDeductions, setEmpDeductions] = useState<number | "">("");
@@ -2055,11 +2232,21 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
 
     localStorage.setItem(`triotax_user_data_${username}`, JSON.stringify(payload));
     try {
-      await fetch(getCleanApiUrl(`users/${username}/data`), {
+      const resp = await fetch(getCleanApiUrl(`users/${username}/data`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ data: payload })
       });
+      if (resp.ok) {
+        const saved = await resp.json().catch(() => null);
+        if (saved && Array.isArray(saved.employees)) {
+          setEmployees(saved.employees.filter((x: any) => !isMockRecord(x)));
+          localStorage.setItem(
+            `triotax_user_data_${username}`,
+            JSON.stringify({ ...payload, employees: saved.employees })
+          );
+        }
+      }
     } catch (err) {
       console.warn("Server sync error (saved locally):", err);
     }
@@ -2082,6 +2269,16 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
       document.removeEventListener("visibilitychange", handleVisible);
     };
   }, [username]);
+
+  // Keep Payroll employees live-synced with the mobile Owner app while on Payroll
+  useEffect(() => {
+    if (activeTab !== "payroll") return;
+    loadUserData();
+    const id = window.setInterval(() => {
+      loadUserData();
+    }, 25000);
+    return () => window.clearInterval(id);
+  }, [activeTab, username]);
 
   // ─────────────────────────────────────────────────────────────
   // GST TAX & INVOICE CALCULATOR LOGIC
@@ -3078,12 +3275,18 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
     const net = basic + hra - ded;
     const newEmp = {
       id: Date.now(),
+      employeeId: empId.trim(),
       name: empName,
       role: empRole || "Staff",
+      department: empDepartment.trim(),
+      joiningDate: empJoiningDate,
       basic,
       hra,
       deductions: ded,
       netSalary: net,
+      pfEsi: empPfEsi,
+      pfUan: empPfEsi ? empPfUan.trim() : "",
+      esiIp: empPfEsi ? empEsiIp.trim() : "",
       status: empStatus,
       paymentDate: new Date().toISOString().split("T")[0]
     };
@@ -3091,8 +3294,14 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
     setEmployees(updated);
     saveAllData({ employees: updated });
     setIsAddEmpOpen(false);
+    setEmpId("");
     setEmpName("");
     setEmpRole("");
+    setEmpDepartment("");
+    setEmpJoiningDate("");
+    setEmpPfEsi(false);
+    setEmpPfUan("");
+    setEmpEsiIp("");
     setEmpBasic("");
     setEmpHra("");
     setEmpDeductions("");
@@ -7891,6 +8100,14 @@ case "sales":
                 <h1 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight">Payroll & Workforce Directory</h1>
                 <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">Manage employee compensation, statutory deductions (PF/TDS), and monthly salary disbursements</p>
               </div>
+              <button
+                type="button"
+                onClick={() => setIsAddEmpOpen(v => !v)}
+                className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs px-4 py-2.5 rounded-lg shadow-xs transition-all cursor-pointer self-start sm:self-auto"
+              >
+                <Users size={14} />
+                <span>{isAddEmpOpen ? "Close Form" : "Add Employee"}</span>
+              </button>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -7900,7 +8117,8 @@ case "sales":
               {renderKpiCard("Avg Employee Pay", `₹${employees.length ? (totalMonthlyPayroll / employees.length).toFixed(2) : '0.00'}`, "Per member", "Median compensation", Sparkles)}
             </div>
 
-            {/* TOP CARD: INTERFACE OF THE OPERATION (ADD EMPLOYEE FORM) */}
+            {/* TOP CARD: ADD EMPLOYEE FORM (SHOWN WHEN THE ADD EMPLOYEE BUTTON IS CLICKED) */}
+            {isAddEmpOpen && (
             <div className="bg-white dark:bg-zinc-900 rounded-xl border border-slate-200/80 dark:border-zinc-800 p-6 shadow-xs space-y-5">
               <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-zinc-800">
                 <div className="flex items-center gap-2.5">
@@ -7914,87 +8132,179 @@ case "sales":
                 </div>
               </div>
 
-              <form onSubmit={handleSaveEmployee} className="space-y-4 text-xs">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div>
-                    <label className="block text-slate-700 dark:text-zinc-300 font-semibold mb-1">Employee Full Name *</label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="e.g. Rohit Verma"
-                      value={empName}
-                      onChange={(e) => setEmpName(e.target.value)}
-                      className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-white outline-none focus:border-blue-500"
-                    />
+              <form onSubmit={handleSaveEmployee} className="space-y-5 text-xs">
+                {/* SUB DIV 1: EMPLOYEE DETAILS */}
+                <div className="rounded-xl border border-slate-200 dark:border-zinc-800 p-4 space-y-4">
+                  <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400">Employee Details</h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-slate-700 dark:text-zinc-300 font-semibold mb-1">Employee ID</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. EMP-001"
+                        value={empId}
+                        onChange={(e) => setEmpId(e.target.value)}
+                        className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-white outline-none focus:border-blue-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-700 dark:text-zinc-300 font-semibold mb-1">Employee Full Name *</label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="e.g. Rohit Verma"
+                        value={empName}
+                        onChange={(e) => setEmpName(e.target.value)}
+                        className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-white outline-none focus:border-blue-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-700 dark:text-zinc-300 font-semibold mb-1">Designation / Role *</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Senior Accounts Manager"
+                        value={empRole}
+                        onChange={(e) => setEmpRole(e.target.value)}
+                        className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-white outline-none focus:border-blue-500"
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-slate-700 dark:text-zinc-300 font-semibold mb-1">Designation / Role *</label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Senior Accounts Manager"
-                      value={empRole}
-                      onChange={(e) => setEmpRole(e.target.value)}
-                      className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-white outline-none focus:border-blue-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-slate-700 dark:text-zinc-300 font-semibold mb-1">Salary Status</label>
-                    <select
-                      value={empStatus}
-                      onChange={(e) => setEmpStatus(e.target.value as any)}
-                      className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-white outline-none"
-                    >
-                      <option value="Paid">Paid</option>
-                      <option value="Pending">Pending</option>
-                    </select>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-slate-700 dark:text-zinc-300 font-semibold mb-1">Department</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Accounts"
+                        value={empDepartment}
+                        onChange={(e) => setEmpDepartment(e.target.value)}
+                        className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-white outline-none focus:border-blue-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-700 dark:text-zinc-300 font-semibold mb-1">Joining Date</label>
+                      <input
+                        type="date"
+                        value={empJoiningDate}
+                        onChange={(e) => setEmpJoiningDate(e.target.value)}
+                        className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-white outline-none focus:border-blue-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-700 dark:text-zinc-300 font-semibold mb-1">Salary Status</label>
+                      <select
+                        value={empStatus}
+                        onChange={(e) => setEmpStatus(e.target.value as any)}
+                        className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-white outline-none"
+                      >
+                        <option value="Paid">Paid</option>
+                        <option value="Pending">Pending</option>
+                      </select>
+                    </div>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div>
-                    <label className="block text-slate-700 dark:text-zinc-300 font-semibold mb-1">Basic Salary (₹) *</label>
-                    <input
-                      type="number"
-                      required
-                      placeholder="e.g. 45000"
-                      value={empBasic}
-                      onChange={(e) => setEmpBasic(e.target.value ? parseFloat(e.target.value) : "")}
-                      className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-white outline-none focus:border-blue-500 font-semibold"
-                    />
+                {/* SUB DIV 2: SALARY STRUCTURE */}
+                <div className="rounded-xl border border-slate-200 dark:border-zinc-800 p-4 space-y-4">
+                  <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400">Employee Salary</h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-slate-700 dark:text-zinc-300 font-semibold mb-1">Basic Salary (₹) *</label>
+                      <input
+                        type="number"
+                        required
+                        placeholder="e.g. 45000"
+                        value={empBasic}
+                        onChange={(e) => setEmpBasic(e.target.value ? parseFloat(e.target.value) : "")}
+                        className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-white outline-none focus:border-blue-500 font-semibold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-700 dark:text-zinc-300 font-semibold mb-1">HRA & Allowances (₹)</label>
+                      <input
+                        type="number"
+                        placeholder="e.g. 15000"
+                        value={empHra}
+                        onChange={(e) => setEmpHra(e.target.value ? parseFloat(e.target.value) : "")}
+                        className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-white outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-700 dark:text-zinc-300 font-semibold mb-1">Deductions (PF, TDS, PT) (₹)</label>
+                      <input
+                        type="number"
+                        placeholder="e.g. 5000"
+                        value={empDeductions}
+                        onChange={(e) => setEmpDeductions(e.target.value ? parseFloat(e.target.value) : "")}
+                        className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-white outline-none"
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-slate-700 dark:text-zinc-300 font-semibold mb-1">HRA & Allowances (₹)</label>
-                    <input
-                      type="number"
-                      placeholder="e.g. 15000"
-                      value={empHra}
-                      onChange={(e) => setEmpHra(e.target.value ? parseFloat(e.target.value) : "")}
-                      className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-white outline-none"
-                    />
+
+                  <div className="rounded-lg border border-slate-200 dark:border-zinc-700 p-3">
+                    <label className="inline-flex items-center gap-2 font-semibold text-slate-700 dark:text-zinc-300 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={empPfEsi}
+                        onChange={(e) => setEmpPfEsi(e.target.checked)}
+                        className="w-4 h-4 accent-blue-600 cursor-pointer"
+                      />
+                      <span>PF & ESI</span>
+                    </label>
+                    {empPfEsi && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-3">
+                        <div>
+                          <label className="block text-slate-700 dark:text-zinc-300 font-semibold mb-1">PF/UAN Number</label>
+                          <input
+                            type="text"
+                            placeholder="e.g. 101234567890"
+                            value={empPfUan}
+                            onChange={(e) => setEmpPfUan(e.target.value)}
+                            className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-white outline-none focus:border-blue-500"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-slate-700 dark:text-zinc-300 font-semibold mb-1">ESI/IP Number</label>
+                          <input
+                            type="text"
+                            placeholder="e.g. 3100012345"
+                            value={empEsiIp}
+                            onChange={(e) => setEmpEsiIp(e.target.value)}
+                            className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-white outline-none focus:border-blue-500"
+                          />
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  <div>
-                    <label className="block text-slate-700 dark:text-zinc-300 font-semibold mb-1">Deductions (PF, TDS, PT) (₹)</label>
-                    <input
-                      type="number"
-                      placeholder="e.g. 5000"
-                      value={empDeductions}
-                      onChange={(e) => setEmpDeductions(e.target.value ? parseFloat(e.target.value) : "")}
-                      className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg px-3 py-2 text-xs text-slate-800 dark:text-white outline-none"
-                    />
+
+                  {/* Salary summary: column wise with dotted separators */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 rounded-xl border border-dotted border-slate-300 dark:border-zinc-600 bg-slate-50/70 dark:bg-zinc-800/40 overflow-hidden">
+                    {[
+                      { label: "Base Salary", value: Number(empBasic || 0), cls: "text-slate-900 dark:text-white" },
+                      { label: "Gross Salary", value: Number(empBasic || 0) + Number(empHra || 0), cls: "text-slate-900 dark:text-white" },
+                      { label: "Deductions", value: Number(empDeductions || 0), cls: "text-rose-600 dark:text-rose-400" },
+                      { label: "Net Salary", value: Math.max(0, Number(empBasic || 0) + Number(empHra || 0) - Number(empDeductions || 0)), cls: "text-blue-600 dark:text-blue-400" }
+                    ].map((item, idx) => (
+                      <div
+                        key={item.label}
+                        className={`p-3 ${idx > 0 ? "sm:border-l sm:border-dotted sm:border-slate-300 dark:sm:border-zinc-600" : ""} ${idx >= 2 ? "border-t sm:border-t-0 border-dotted border-slate-300 dark:border-zinc-600" : ""}`}
+                      >
+                        <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">{item.label}</p>
+                        <p className={`mt-1 text-sm font-extrabold ${item.cls}`}>
+                          ₹{item.value.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        </p>
+                      </div>
+                    ))}
                   </div>
                 </div>
 
-                {/* Live Estimated Net Salary calculation banner */}
-                <div className="p-3 bg-blue-50/70 dark:bg-blue-950/30 rounded-xl border border-blue-100 dark:border-blue-900/50 flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-700 dark:text-zinc-300">
-                    Net Take-Home Calculation: ₹{Number(empBasic || 0)} (Basic) + ₹{Number(empHra || 0)} (HRA) - ₹{Number(empDeductions || 0)} (Deductions)
-                  </span>
-                  <span className="font-extrabold text-sm text-blue-600 dark:text-blue-400">
-                    Net Pay: ₹{Math.max(0, (Number(empBasic || 0) + Number(empHra || 0) - Number(empDeductions || 0))).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                  </span>
-                </div>
-
-                <div className="flex justify-end pt-2">
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsAddEmpOpen(false)}
+                    className="bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-600 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-700 font-semibold text-xs px-5 py-2.5 rounded-lg transition-all cursor-pointer"
+                  >
+                    Cancel
+                  </button>
                   <button
                     type="submit"
                     className="bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs px-6 py-2.5 rounded-lg shadow-xs flex items-center gap-2 transition-all cursor-pointer"
@@ -8005,6 +8315,7 @@ case "sales":
                 </div>
               </form>
             </div>
+            )}
 
             {/* BOTTOM CARD: HISTORY AND SAVED DATA TRACK (EMPLOYEE DIRECTORY & SALARY REGISTER) */}
             <div className="bg-white dark:bg-zinc-900 rounded-xl border border-slate-200/80 dark:border-zinc-800 shadow-xs p-5 space-y-4">
@@ -8028,8 +8339,11 @@ case "sales":
                 <table className="w-full text-left text-xs">
                   <thead className="text-[11px] font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider border-b border-slate-100 dark:border-zinc-800">
                     <tr>
+                      <th className="py-3 px-3">Employee ID :</th>
                       <th className="py-3 px-3">Employee Name :</th>
                       <th className="py-3 px-3">Role / Designation :</th>
+                      <th className="py-3 px-3">Department :</th>
+                      <th className="py-3 px-3">Joining Date :</th>
                       <th className="py-3 px-3">Basic (₹) :</th>
                       <th className="py-3 px-3">HRA (₹) :</th>
                       <th className="py-3 px-3">Deductions (₹) :</th>
@@ -8041,21 +8355,50 @@ case "sales":
                   <tbody className="divide-y divide-slate-50 dark:divide-zinc-800/60 text-slate-700 dark:text-zinc-300">
                     {employees.length === 0 ? (
                         <tr>
-                          <td colSpan={8} className="py-8 text-center text-slate-400">
+                          <td colSpan={11} className="py-8 text-center text-slate-400">
                             <Users size={24} className="mx-auto mb-1 text-slate-300 dark:text-zinc-600" />
                             <p className="font-semibold text-slate-700 dark:text-zinc-300">No employees enrolled in payroll yet</p>
-                            <p className="text-[11px] text-slate-400 mt-0.5">Use the form above to add staff and setup compensation.</p>
+                            <p className="text-[11px] text-slate-400 mt-0.5">Click Add Employee to add staff and setup compensation.</p>
                           </td>
                         </tr>
                       ) : employees
-                      .filter(e => (e.name + (e.role || "")).toLowerCase().includes(mainSearchQuery.toLowerCase()))
+                      .filter(e => (e.name + (e.role || "") + (e.department || "") + (e.employeeId || "")).toLowerCase().includes(mainSearchQuery.toLowerCase()))
                       .map((emp) => (
                         <tr key={emp.id} className="hover:bg-slate-50/60 dark:hover:bg-zinc-800/40 transition-colors">
+                          <td className="py-3.5 px-3 text-slate-500 dark:text-zinc-400">
+                            {emp.employeeId || "—"}
+                          </td>
                           <td className="py-3.5 px-3 font-semibold text-slate-900 dark:text-white">
-                            {emp.name}
+                            <div>{emp.name}</div>
+                            {emp.staffStatus && (
+                              <div className="mt-0.5 flex items-center gap-1.5 flex-wrap">
+                                <span
+                                  className={`inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wide ${
+                                    emp.staffStatus === "approved"
+                                      ? "bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-300"
+                                      : emp.staffStatus === "pending"
+                                      ? "bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-300"
+                                      : "bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/40 dark:border-rose-800 dark:text-rose-300"
+                                  }`}
+                                >
+                                  App: {emp.staffStatus === "approved" ? "Active" : emp.staffStatus}
+                                </span>
+                                {emp.staffUsername && (
+                                  <span className="text-[10px] font-normal text-slate-400">
+                                    @{emp.staffUsername}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </td>
                           <td className="py-3.5 px-3 text-slate-500 dark:text-zinc-400">
                             {emp.role}
+                          </td>
+                          <td className="py-3.5 px-3 text-slate-500 dark:text-zinc-400">
+                            {emp.department || "—"}
+                          </td>
+                          <td className="py-3.5 px-3 text-slate-500 dark:text-zinc-400">
+                            {emp.joiningDate || "—"}
                           </td>
                           <td className="py-3.5 px-3">
                             ₹{Number(emp.basic || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
@@ -8822,40 +9165,62 @@ case "sales":
             )}
 
             {section.items.map((tab) => {
-              const isActive = activeTab === tab.id;
+              const allowed = isTabAllowed(tab.id);
+              const isActive = allowed && activeTab === tab.id;
               return (
                 <button
                   key={tab.id}
                   onClick={() => {
+                    if (!allowed) {
+                      showLockedToast(tab.label);
+                      return;
+                    }
                     setActiveTab(tab.id);
                     setIsMobileMenuOpen(false);
                     if (tab.id !== "company-profile" && tab.id !== "settings") {
                       window.history.pushState(null, "", `/${username}-user/${tab.id}`);
                     }
                   }}
-                  title={tab.label}
-                  className={`w-full transition-all flex items-center font-medium cursor-pointer rounded-xl ${
+                  title={allowed ? tab.label : `${tab.label} (Locked)`}
+                  aria-disabled={!allowed}
+                  className={`w-full transition-all flex items-center font-medium rounded-xl ${
                     isSidebarCollapsed
                       ? "justify-center p-2.5"
                       : "justify-between px-3.5 py-2 text-xs uppercase tracking-wider"
                   } ${
-                    isActive
-                      ? "bg-white/15 text-white font-bold shadow-xs backdrop-blur-xs"
-                      : "text-white/70 hover:text-white hover:bg-white/10"
+                    !allowed
+                      ? "text-white/40 cursor-not-allowed hover:bg-white/5 relative"
+                      : isActive
+                      ? "bg-white/15 text-white font-bold shadow-xs backdrop-blur-xs cursor-pointer"
+                      : "text-white/70 hover:text-white hover:bg-white/10 cursor-pointer"
                   }`}
                 >
-                  <div className={`flex items-center ${isSidebarCollapsed ? "justify-center relative" : "gap-3"}`}>
+                  <div
+                    className={`flex items-center ${isSidebarCollapsed ? "justify-center relative" : "gap-3"} ${
+                      !allowed ? "blur-[1.6px] opacity-45 select-none" : ""
+                    }`}
+                  >
                     <tab.icon
                       size={isSidebarCollapsed ? 18 : 16}
                       className={isActive ? "text-white" : "text-white/60"}
                     />
                     {!isSidebarCollapsed && <span className="truncate">{tab.label}</span>}
-                    {tab.id === "compliance-tracker" && isSidebarCollapsed && (
+                    {allowed && tab.id === "compliance-tracker" && isSidebarCollapsed && (
                       <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-[#003153]" />
                     )}
                   </div>
-                  {!isSidebarCollapsed && tab.id === "compliance-tracker" && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+                  {!allowed ? (
+                    isSidebarCollapsed ? (
+                      <span className="absolute top-1 right-1 bg-[#003153]/90 rounded-full p-0.5 text-amber-300">
+                        <Lock size={9} />
+                      </span>
+                    ) : (
+                      <Lock size={13} className="text-amber-300/90 flex-shrink-0" />
+                    )
+                  ) : (
+                    !isSidebarCollapsed && tab.id === "compliance-tracker" && (
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+                    )
                   )}
                 </button>
               );
@@ -8871,11 +9236,17 @@ case "sales":
         {isSidebarCollapsed ? (
           <>
             <div
-              onClick={() => setActiveTab("company-profile")}
+              onClick={() => {
+                if (!isTabAllowed("company-profile")) {
+                  showLockedToast("Company Profile");
+                  return;
+                }
+                setActiveTab("company-profile");
+              }}
               className="w-9 h-9 rounded-full bg-white/20 text-white font-bold text-xs flex items-center justify-center uppercase shadow-xs cursor-pointer hover:ring-2 hover:ring-sky-400/40 border border-white/20"
-              title={`${username} (${username}@triotax.in)`}
+              title={isWebStaff ? `${staffDisplayName || staffUsername} (${staffRole})` : `${username} (${username}@triotax.in)`}
             >
-              {username.slice(0, 2).toUpperCase()}
+              {(isWebStaff ? (staffDisplayName || staffUsername || username) : username).slice(0, 2).toUpperCase()}
             </div>
             <div className="pt-1 w-full border-t border-white/10 flex justify-center">
               <button
@@ -8890,16 +9261,26 @@ case "sales":
         ) : (
           <>
             <div
-              onClick={() => setActiveTab("company-profile")}
+              onClick={() => {
+                if (!isTabAllowed("company-profile")) {
+                  showLockedToast("Company Profile");
+                  return;
+                }
+                setActiveTab("company-profile");
+              }}
               className="flex items-center justify-between p-2 rounded-xl hover:bg-white/10 transition-colors cursor-pointer"
             >
               <div className="flex items-center gap-3 min-w-0">
                 <div className="w-9 h-9 rounded-full bg-white/20 text-white font-bold text-xs flex items-center justify-center uppercase shadow-xs border border-white/20 flex-shrink-0">
-                  {username.slice(0, 2).toUpperCase()}
+                  {(isWebStaff ? (staffDisplayName || staffUsername || username) : username).slice(0, 2).toUpperCase()}
                 </div>
                 <div className="truncate">
-                  <p className="text-xs font-bold text-white uppercase tracking-wider truncate">{username}</p>
-                  <p className="text-[10px] text-white/50 font-medium tracking-wide truncate">PRO USER</p>
+                  <p className="text-xs font-bold text-white uppercase tracking-wider truncate">
+                    {isWebStaff ? (staffDisplayName || staffUsername || username) : username}
+                  </p>
+                  <p className="text-[10px] text-white/60 font-medium tracking-wide truncate uppercase">
+                    {isWebStaff ? (staffRole || "STAFF") : "PRO USER"}
+                  </p>
                 </div>
               </div>
             </div>
@@ -9303,27 +9684,53 @@ case "sales":
 
             {/* Settings Gear */}
             <button
-              onClick={() => setIsCompanyProfileOpen(true)}
-              className="p-2 text-white/75 hover:text-white rounded-xl hover:bg-white/10 transition-colors"
-              title="Settings & Company Profile"
+              onClick={() => {
+                if (!isTabAllowed("company-profile") && !isTabAllowed("settings")) {
+                  showLockedToast("Settings & Company Profile");
+                  return;
+                }
+                setIsCompanyProfileOpen(true);
+              }}
+              className={`p-2 rounded-xl transition-colors ${
+                isTabAllowed("company-profile") || isTabAllowed("settings")
+                  ? "text-white/75 hover:text-white hover:bg-white/10"
+                  : "text-white/30 cursor-not-allowed"
+              }`}
+              title={isTabAllowed("company-profile") || isTabAllowed("settings") ? "Settings & Company Profile" : "Settings & Company Profile (Locked)"}
             >
-              <Settings size={16} />
+              {isTabAllowed("company-profile") || isTabAllowed("settings") ? <Settings size={16} /> : <Lock size={15} />}
             </button>
 
             {/* Profile Avatar */}
             <div
-              onClick={() => setIsCompanyProfileOpen(true)}
+              onClick={() => {
+                if (!isTabAllowed("company-profile") && !isTabAllowed("settings")) {
+                  showLockedToast("Company Profile");
+                  return;
+                }
+                setIsCompanyProfileOpen(true);
+              }}
               className="w-8 h-8 rounded-full border border-white/25 overflow-hidden bg-white/20 text-white font-bold text-xs flex items-center justify-center cursor-pointer shadow-xs hover:ring-2 hover:ring-white/30 transition-all uppercase"
-              title="Profile Settings"
+              title={isWebStaff ? `${staffDisplayName || staffUsername} (${staffRole})` : "Profile Settings"}
             >
-              {username.charAt(0)}
+              {(isWebStaff ? (staffDisplayName || staffUsername || username) : username).charAt(0)}
             </div>
 
             {/* Grid Launcher Icon */}
             <button
-              onClick={() => setActiveTab("reports")}
-              className="p-2 text-white/75 hover:text-white rounded-xl hover:bg-white/10 transition-colors hidden sm:block"
-              title="Overview & Reports"
+              onClick={() => {
+                if (!isTabAllowed("reports")) {
+                  showLockedToast("Reports");
+                  return;
+                }
+                setActiveTab("reports");
+              }}
+              className={`p-2 rounded-xl transition-colors hidden sm:block ${
+                isTabAllowed("reports")
+                  ? "text-white/75 hover:text-white hover:bg-white/10"
+                  : "text-white/30 cursor-not-allowed"
+              }`}
+              title={isTabAllowed("reports") ? "Overview & Reports" : "Reports (Locked)"}
             >
               <LayoutGrid size={16} />
             </button>
@@ -9333,8 +9740,46 @@ case "sales":
         </header>
 
         {/* Dynamic Page Content with blunt/rounded top-left corner */}
-        <main className="flex-1 overflow-y-auto px-6 sm:px-8 py-5 bg-slate-50/70 dark:bg-zinc-950 rounded-tl-[28px] shadow-sm">
-          {renderContent()}
+        <main className="relative flex-1 overflow-y-auto px-6 sm:px-8 py-5 bg-slate-50/70 dark:bg-zinc-950 rounded-tl-[28px] shadow-sm">
+          {lockedNotice && (
+            <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2.5 bg-slate-900 text-white border border-amber-400/40 px-4 py-2.5 rounded-xl shadow-xl text-xs font-semibold">
+              <Lock size={14} className="text-amber-300 flex-shrink-0" />
+              <span>{lockedNotice}</span>
+            </div>
+          )}
+          {isWebStaff && !isTabAllowed(activeTab) ? (
+            <div className="relative min-h-[70vh] flex items-center justify-center">
+              <div className="absolute inset-0 pointer-events-none select-none blur-md opacity-25 overflow-hidden">
+                {renderContent()}
+              </div>
+              <div className="relative z-10 max-w-md w-full bg-white/95 dark:bg-zinc-900/95 border border-slate-200 dark:border-zinc-700 rounded-2xl shadow-2xl p-8 text-center space-y-4">
+                <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 flex items-center justify-center text-amber-600 dark:text-amber-300">
+                  <Lock size={26} />
+                </div>
+                <div className="space-y-1.5">
+                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">Access Locked</h2>
+                  <p className="text-xs text-slate-500 dark:text-zinc-400 leading-relaxed">
+                    Your <span className="font-semibold text-slate-700 dark:text-zinc-200">{staffRole || "Staff"}</span> account does not have permission to view this section. Ask the business owner to unlock it in the TrioTax Owner mobile app.
+                  </p>
+                </div>
+                {firstAllowedTab && (
+                  <button
+                    onClick={() => {
+                      setActiveTab(firstAllowedTab);
+                      if (firstAllowedTab !== "company-profile" && firstAllowedTab !== "settings") {
+                        window.history.pushState(null, "", `/${username}-user/${firstAllowedTab}`);
+                      }
+                    }}
+                    className="inline-flex items-center gap-2 bg-[#003153] hover:bg-[#00253f] text-white text-xs font-semibold px-5 py-2.5 rounded-xl transition-colors cursor-pointer"
+                  >
+                    Go to Allowed Section
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            renderContent()
+          )}
         </main>
 
         {/* Monthly Financial Pie Chart Full-Screen Modal */}
