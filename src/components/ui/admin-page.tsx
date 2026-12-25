@@ -1408,7 +1408,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ isAdminAuth, onLogin, onLo
 
   const endClientItems = [
     { id: "create-user", label: "1. Create User", icon: UserPlus },
-    { id: "gst-tracking", label: "2. GST Tracking", icon: FileCheck },
+    { id: "gst-tracking", label: "2. Compliance Tracker", icon: FileCheck },
     { id: "manage-users", label: "3. Manage Users", icon: Users },
     { id: "data-backup", label: "4. Data Backup", icon: Database },
   ];
@@ -1428,7 +1428,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ isAdminAuth, onLogin, onLo
       case "create-user":
         return "End Clients / Create User";
       case "gst-tracking":
-        return "End Clients / GST Tracking";
+        return "End Clients / Compliance Tracker";
       case "manage-users":
         return "End Clients / Manage Users";
       case "data-backup":

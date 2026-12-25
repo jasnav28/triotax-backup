@@ -7818,15 +7818,6 @@ case "sales":
                   <tbody className="divide-y divide-slate-50 dark:divide-zinc-800/60 text-slate-700 dark:text-zinc-300">
                     {complianceTasks.filter(t => t.title.toLowerCase().includes(mainSearchQuery.toLowerCase())).map((task) => {
                       const curMonthIdx = new Date().getMonth();
-                      const cycleMonth = (idx: number) => {
-                        const cur = task.months?.[idx] || null;
-                        const next = cur === null ? "done" : cur === "done" ? "pending" : null;
-                        const updated = (task.months || Array(12).fill(null)).slice();
-                        updated[idx] = next;
-                        const updatedTasks = complianceTasks.map(tt => tt.id === task.id ? { ...tt, months: updated } : tt);
-                        setComplianceTasks(updatedTasks);
-                        saveAllData({ complianceTasks: updatedTasks });
-                      };
                       const monthBox = (idx: number, small = false) => {
                         const v = task.months?.[idx];
                         const cls = v === "done"
@@ -7835,11 +7826,9 @@ case "sales":
                           ? "bg-rose-500 border-rose-600"
                           : "bg-slate-100 dark:bg-zinc-800 border-slate-200 dark:border-zinc-700";
                         return (
-                          <button
-                            type="button"
-                            onClick={() => cycleMonth(idx)}
-                            title={`${MONTH_NAMES[idx]}: ${v || "not entered"}`}
-                            className={`${small ? "w-6 h-6" : "w-7 h-7"} rounded-md border ${cls} cursor-pointer hover:opacity-80 transition-all`}
+                          <div
+                            title={`${MONTH_NAMES[idx]}: ${v === "done" ? "completed" : v === "pending" ? "missed" : "not entered"}`}
+                            className={`${small ? "w-6 h-6" : "w-7 h-7"} rounded-md border ${cls}`}
                           />
                         );
                       };
@@ -7854,11 +7843,9 @@ case "sales":
                             </td>
                           ))}
                           <td className="py-3.5 px-3 text-center">
-                            <button
-                              type="button"
-                              onClick={() => cycleMonth(curMonthIdx)}
+                            <div
                               title={`${MONTH_NAMES[curMonthIdx]}: ${task.months?.[curMonthIdx] || "ongoing"}`}
-                              className={`min-w-[72px] px-2 py-1 rounded-md border text-[10px] font-bold cursor-pointer hover:opacity-80 transition-all ${
+                              className={`min-w-[72px] px-2 py-1 rounded-md border text-[10px] font-bold inline-block ${
                                 task.months?.[curMonthIdx] === "done"
                                   ? "bg-emerald-500 border-emerald-600 text-white"
                                   : task.months?.[curMonthIdx] === "pending"
@@ -7871,7 +7858,7 @@ case "sales":
                                 : task.months?.[curMonthIdx] === "pending"
                                 ? "Missed"
                                 : "Ongoing"}
-                            </button>
+                            </div>
                           </td>
                           <td className="py-3.5 px-3">
                             <span className="text-emerald-600 font-semibold flex items-center gap-1 text-[11px]">
