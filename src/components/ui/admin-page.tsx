@@ -394,6 +394,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ isAdminAuth, onLogin, onLo
       { id: "adv_tax", title: "Advance Tax Payment", due: "15th December", status: "Due", months: Array(12).fill(null) },
     ];
 
+    let gotServerTasks = false;
     try {
       const res = await fetch(getCleanApiUrl(`users/${user.username}/data`));
       if (res.ok) {
@@ -401,20 +402,23 @@ export const AdminPage: React.FC<AdminPageProps> = ({ isAdminAuth, onLogin, onLo
         const serverTasks = result.complianceTasks || result.data?.complianceTasks;
         if (serverTasks && serverTasks.length > 0) {
           initialTasks = serverTasks.map((t: any) => ({ ...t, months: Array.isArray(t.months) && t.months.length === 12 ? t.months : Array(12).fill(null) }));
+          gotServerTasks = true;
         }
       }
     } catch (e) {
       console.warn("Could not fetch server user data for modal", e);
     }
 
-    const local = localStorage.getItem(`triotax_user_data_${user.username}`);
-    if (local) {
-      try {
-        const parsed = JSON.parse(local);
-        if (parsed.complianceTasks && parsed.complianceTasks.length > 0) {
-          initialTasks = parsed.complianceTasks.map((t: any) => ({ ...t, months: Array.isArray(t.months) && t.months.length === 12 ? t.months : Array(12).fill(null) }));
-        }
-      } catch (e) {}
+    if (!gotServerTasks) {
+      const local = localStorage.getItem(`triotax_user_data_${user.username}`);
+      if (local) {
+        try {
+          const parsed = JSON.parse(local);
+          if (parsed.complianceTasks && parsed.complianceTasks.length > 0) {
+            initialTasks = parsed.complianceTasks.map((t: any) => ({ ...t, months: Array.isArray(t.months) && t.months.length === 12 ? t.months : Array(12).fill(null) }));
+          }
+        } catch (e) {}
+      }
     }
 
     setEditComplianceTasks(initialTasks);
@@ -458,8 +462,21 @@ export const AdminPage: React.FC<AdminPageProps> = ({ isAdminAuth, onLogin, onLo
         try { currentLocal = JSON.parse(rawLocal); } catch (e) {}
       }
 
+      // Read existing data from the database so we do not overwrite other fields.
+      let currentServer: any = {};
+      try {
+        const getRes = await fetch(getCleanApiUrl(`users/${targetUsername}/data`));
+        if (getRes.ok) {
+          const getResult = await getRes.json();
+          currentServer = getResult.data || getResult || {};
+        }
+      } catch (e) {
+        console.warn("Could not read server data before save", e);
+      }
+
       const updatedPayload = {
         ...currentLocal,
+        ...currentServer,
         complianceTasks: editComplianceTasks,
         gstStatus: editStatus,
         adminNote: editNote,
@@ -467,11 +484,19 @@ export const AdminPage: React.FC<AdminPageProps> = ({ isAdminAuth, onLogin, onLo
       };
 
       // Post to PostgreSQL DB
-      await fetch(getCleanApiUrl(`users/${targetUsername}/data`), {
+      const saveRes = await fetch(getCleanApiUrl(`users/${targetUsername}/data`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ data: updatedPayload })
       });
+      if (!saveRes.ok) {
+        let errMsg = `Server error (${saveRes.status})`;
+        try {
+          const errJson = await saveRes.json();
+          if (errJson?.message) errMsg = errJson.message;
+        } catch (e) {}
+        throw new Error(errMsg);
+      }
 
       // Save to localStorage and dispatch events
       localStorage.setItem(`triotax_user_data_${targetUsername}`, JSON.stringify(updatedPayload));
@@ -1743,6 +1768,29 @@ export const AdminPage: React.FC<AdminPageProps> = ({ isAdminAuth, onLogin, onLo
                               </button>
                             );
                           })}
+                          <div className="flex items-center gap-1.5 ml-2 pl-2 border-l border-gray-200 dark:border-zinc-700">
+                            <span className="text-[9px] font-semibold text-gray-500 dark:text-gray-400 uppercase leading-tight">
+                              Current<br />Month
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleToggleAdminComplianceMonth(task.id, new Date().getMonth())}
+                              title={`${new Date().toLocaleString('default', { month: 'long' })}: ${task.months?.[new Date().getMonth()] || "ongoing"}`}
+                              className={`min-w-[72px] px-2 py-1 rounded-md border text-[10px] font-bold cursor-pointer hover:opacity-80 transition-all ${
+                                task.months?.[new Date().getMonth()] === "done"
+                                  ? "bg-emerald-500 border-emerald-600 text-white"
+                                  : task.months?.[new Date().getMonth()] === "pending"
+                                  ? "bg-rose-500 border-rose-600 text-white"
+                                  : "bg-amber-400 border-amber-500 text-amber-950"
+                              }`}
+                            >
+                              {task.months?.[new Date().getMonth()] === "done"
+                                ? "Completed"
+                                : task.months?.[new Date().getMonth()] === "pending"
+                                ? "Missed"
+                                : "Ongoing"}
+                            </button>
+                          </div>
                         </div>
                       </div>
                     ))}

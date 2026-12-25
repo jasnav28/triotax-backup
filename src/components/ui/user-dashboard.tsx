@@ -2068,11 +2068,18 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
   useEffect(() => {
     loadUserData();
     const handleUpdate = () => loadUserData();
+    const handleVisible = () => {
+      if (document.visibilityState === "visible") loadUserData();
+    };
     window.addEventListener("triotax_data_backup_update", handleUpdate);
     window.addEventListener("triotax_compliance_update", handleUpdate);
+    window.addEventListener("focus", handleUpdate);
+    document.addEventListener("visibilitychange", handleVisible);
     return () => {
       window.removeEventListener("triotax_data_backup_update", handleUpdate);
       window.removeEventListener("triotax_compliance_update", handleUpdate);
+      window.removeEventListener("focus", handleUpdate);
+      document.removeEventListener("visibilitychange", handleVisible);
     };
   }, [username]);
 
