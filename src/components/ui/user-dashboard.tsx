@@ -88,6 +88,7 @@ import { ThemeToggle } from "@/app/components/ui/theme-toggle";
 import { StockTicker } from "./stock-ticker";
 import { ScrollingAdBanner } from "./scrolling-ad-banner";
 import { MarketingStaffPortal } from "./marketing-staff-portal";
+import { WorkspaceHub, WorkspaceModule, WORKSPACE_MODULE_TABS } from "./workspace-hub";
 import jsPDF from "jspdf";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Cell, PieChart, Pie, Legend } from "recharts";
 
@@ -1117,6 +1118,18 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({ onLogout, username
   };
 
   const [activeTab, setActiveTab] = useState(normalizeTab(initialTab));
+  // Show organized Page-1 Workspace Hub after login (unless URL opens a specific deep tab)
+  const [workspaceModule, setWorkspaceModule] = useState<WorkspaceModule>(() => {
+    const normalized = normalizeTab(initialTab);
+    if (normalized && normalized !== "home") {
+      if (WORKSPACE_MODULE_TABS.books.includes(normalized)) return "books";
+      if (WORKSPACE_MODULE_TABS.people.includes(normalized)) return "people";
+      if (WORKSPACE_MODULE_TABS.compliance.includes(normalized)) return "compliance";
+      if (WORKSPACE_MODULE_TABS.docs.includes(normalized)) return "docs";
+      return "all";
+    }
+    return "hub";
+  });
 
   // ─────────────────────────────────────────────────────────────
   // ROLE-BASED ACCESS CONTROL (STAFF ACCOUNTS MANAGED FROM OWNER APP)
@@ -9070,7 +9083,7 @@ case "sales":
   // ─────────────────────────────────────────────────────────────
   // SIDEBAR NAVIGATION (WITH 3-LINE HAMBURGER TOGGLE & SHRINK MODE)
   // ─────────────────────────────────────────────────────────────
-  const navSections = [
+  const allNavSections = [
     {
       title: "MAIN",
       items: [
@@ -9099,6 +9112,58 @@ case "sales":
       ],
     },
   ];
+
+  // Filter sidebar cleanly: organized pillar launcher on Hub, scoped tabs inside each module
+  const MODULE_LABELS: Record<WorkspaceModule, string> = {
+    hub: "HUB",
+    all: "ALL MODULES",
+    books: "BOOKS",
+    people: "PEOPLE",
+    compliance: "COMPLIANCE",
+    docs: "DOCS MANAGEMENT",
+  };
+  const hubNavSections = [
+    {
+      title: "MAIN",
+      items: [
+        { id: "home", label: "DASHBOARD", icon: Home, targetModule: "all" as WorkspaceModule, targetTab: "home" },
+      ],
+    },
+    {
+      title: "MODULES",
+      items: [
+        { id: "module-books", label: "BOOKS", icon: LayoutGrid, targetModule: "books" as WorkspaceModule, tabs: WORKSPACE_MODULE_TABS.books },
+        { id: "module-people", label: "PEOPLE", icon: Users, targetModule: "people" as WorkspaceModule, tabs: WORKSPACE_MODULE_TABS.people },
+        { id: "module-compliance", label: "COMPLIANCE", icon: FileEdit, targetModule: "compliance" as WorkspaceModule, tabs: WORKSPACE_MODULE_TABS.compliance },
+        { id: "module-docs", label: "DOCS MANAGEMENT", icon: Shield, targetModule: "docs" as WorkspaceModule, tabs: WORKSPACE_MODULE_TABS.docs },
+      ],
+    },
+    {
+      title: "WORKSPACE",
+      items: [
+        { id: "company-profile", label: "COMPANY PROFILE", icon: Building2, targetModule: "all" as WorkspaceModule, targetTab: "company-profile" },
+        { id: "settings", label: "SETTINGS", icon: Settings, targetModule: "all" as WorkspaceModule, targetTab: "settings" },
+      ],
+    },
+  ];
+  const activeModuleAllowedTabs =
+    workspaceModule !== "hub" && workspaceModule !== "all"
+      ? WORKSPACE_MODULE_TABS[workspaceModule]
+      : null;
+  const navSections =
+    workspaceModule === "hub"
+      ? hubNavSections
+      : activeModuleAllowedTabs
+      ? allNavSections
+          .map((section) => {
+            if (section.title === "WORKSPACE") return section;
+            return {
+              ...section,
+              items: section.items.filter((item) => activeModuleAllowedTabs.includes(item.id)),
+            };
+          })
+          .filter((section) => section.items.length > 0)
+      : allNavSections;
 
   const SidebarContent = () => (
     <div
@@ -9152,6 +9217,39 @@ case "sales":
 
       {/* Categorized Nav Sections matching Synapse layout (MAIN, CONFIGURATION, WORKSPACE) */}
       <div className={`flex-1 space-y-4 overflow-y-auto pt-2 ${isSidebarCollapsed ? "px-2" : "px-3"}`}>
+        {/* 1-click All Modules / Hub button */}
+        <button
+          onClick={() => {
+            setWorkspaceModule("hub");
+            setIsMobileMenuOpen(false);
+            window.history.pushState(null, "", `/${username}-user`);
+          }}
+          title="All Modules (Hub)"
+          className={`w-full transition-all flex items-center font-bold rounded-xl border cursor-pointer ${
+            workspaceModule === "hub"
+              ? "bg-white/20 border-white/30 text-white shadow-xs"
+              : "border-white/15 bg-white/10 hover:bg-white/20 text-white/90 hover:text-white"
+          } ${
+            isSidebarCollapsed
+              ? "justify-center p-2.5"
+              : "justify-between px-3.5 py-2 text-[11px] uppercase tracking-wider"
+          }`}
+        >
+          <span className={`flex items-center ${isSidebarCollapsed ? "justify-center" : "gap-2.5"}`}>
+            {workspaceModule === "hub" ? (
+              <LayoutGrid size={isSidebarCollapsed ? 18 : 15} />
+            ) : (
+              <ChevronLeft size={isSidebarCollapsed ? 18 : 15} />
+            )}
+            {!isSidebarCollapsed && <span>All Modules</span>}
+          </span>
+          {!isSidebarCollapsed && (
+            <span className="text-[9px] px-1.5 py-0.5 rounded bg-sky-400/25 text-sky-200 font-bold">
+              {MODULE_LABELS[workspaceModule]}
+            </span>
+          )}
+        </button>
+
         {navSections.map((section) => (
           <div key={section.title} className="space-y-1">
             {isSidebarCollapsed ? (
@@ -9164,9 +9262,10 @@ case "sales":
               </div>
             )}
 
-            {section.items.map((tab) => {
-              const allowed = isTabAllowed(tab.id);
-              const isActive = allowed && activeTab === tab.id;
+            {section.items.map((tab: any) => {
+              const isModuleItem = Array.isArray(tab.tabs);
+              const allowed = isModuleItem ? tab.tabs.some((tid: string) => isTabAllowed(tid)) : isTabAllowed(tab.id);
+              const isActive = workspaceModule !== "hub" && allowed && activeTab === tab.id;
               return (
                 <button
                   key={tab.id}
@@ -9175,7 +9274,18 @@ case "sales":
                       showLockedToast(tab.label);
                       return;
                     }
+                    if (isModuleItem) {
+                      const targetTab = tab.tabs.find((tid: string) => isTabAllowed(tid)) || tab.tabs[0];
+                      setWorkspaceModule(tab.targetModule);
+                      setActiveTab(targetTab);
+                      setIsMobileMenuOpen(false);
+                      window.history.pushState(null, "", `/${username}-user/${targetTab}`);
+                      return;
+                    }
                     setActiveTab(tab.id);
+                    if (workspaceModule === "hub") {
+                      setWorkspaceModule(tab.targetModule || "all");
+                    }
                     setIsMobileMenuOpen(false);
                     if (tab.id !== "company-profile" && tab.id !== "settings") {
                       window.history.pushState(null, "", `/${username}-user/${tab.id}`);
@@ -9303,7 +9413,7 @@ case "sales":
       style={{ backgroundColor: "#003153" }}
       className="flex h-screen text-gray-900 dark:text-zinc-100 transition-colors duration-200 overflow-hidden font-sans"
     >
-      {/* Desktop Sidebar with dynamic width and smooth transition */}
+      {/* Desktop Sidebar with dynamic width and smooth transition (always visible including Page-1 Hub!) */}
       <aside
         style={{ backgroundColor: "#003153" }}
         className={`hidden md:block h-full flex-shrink-0 transition-all duration-300 ease-in-out ${
@@ -9338,7 +9448,7 @@ case "sales":
         )}
       </AnimatePresence>
 
-      {/* Main Content Area */}
+      {/* Main Content Area (ALWAYS shares the exact #003153 header bar!) */}
       <div
         style={{ backgroundColor: "#003153" }}
         className="flex-1 flex flex-col h-full overflow-hidden"
@@ -9360,6 +9470,19 @@ case "sales":
             <div className="md:hidden flex items-center">
               <img src="/Artboard.png" alt="TrioTax" className="h-6 w-auto object-contain" />
             </div>
+
+            {/* Quick return to Page-1 Modules Hub */}
+            <button
+              onClick={() => {
+                setWorkspaceModule("hub");
+                window.history.pushState(null, "", `/${username}-user`);
+              }}
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white text-xs font-semibold transition-colors cursor-pointer"
+              title="Back to All Modules Hub"
+            >
+              <LayoutGrid size={13} />
+              <span>{MODULE_LABELS[workspaceModule]}</span>
+            </button>
 
             {/* History / Recent Activity Icon matching Reference Image */}
             <button
@@ -9723,6 +9846,7 @@ case "sales":
                   showLockedToast("Reports");
                   return;
                 }
+                setWorkspaceModule("all");
                 setActiveTab("reports");
               }}
               className={`p-2 rounded-xl transition-colors hidden sm:block ${
@@ -9740,14 +9864,52 @@ case "sales":
         </header>
 
         {/* Dynamic Page Content with blunt/rounded top-left corner */}
-        <main className="relative flex-1 overflow-y-auto px-6 sm:px-8 py-5 bg-slate-50/70 dark:bg-zinc-950 rounded-tl-[28px] shadow-sm">
+        <main
+          className={`relative flex-1 overflow-y-auto rounded-tl-[28px] shadow-sm ${
+            workspaceModule === "hub"
+              ? "bg-white dark:bg-zinc-950"
+              : "px-6 sm:px-8 py-5 bg-slate-50/70 dark:bg-zinc-950"
+          }`}
+        >
           {lockedNotice && (
             <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2.5 bg-slate-900 text-white border border-amber-400/40 px-4 py-2.5 rounded-xl shadow-xl text-xs font-semibold">
               <Lock size={14} className="text-amber-300 flex-shrink-0" />
               <span>{lockedNotice}</span>
             </div>
           )}
-          {isWebStaff && !isTabAllowed(activeTab) ? (
+          {workspaceModule === "hub" ? (
+            <WorkspaceHub
+              username={username}
+              companyName={companyProfile?.companyName || ""}
+              isWebStaff={isWebStaff}
+              staffDisplayName={staffDisplayName}
+              allowedTabs={staffPermissions}
+              onSelectModule={(mod, targetTab) => {
+                setWorkspaceModule(mod);
+                setActiveTab(targetTab);
+                window.history.pushState(null, "", `/${username}-user/${targetTab}`);
+              }}
+              onOpenDashboard={() => {
+                setWorkspaceModule("all");
+                setActiveTab("home");
+                window.history.pushState(null, "", `/${username}-user/home`);
+              }}
+              onLockedClick={(label) => showLockedToast(label)}
+              stats={{
+                complianceTotal: Array.isArray(complianceTasks) ? complianceTasks.length : 0,
+                complianceDone: Array.isArray(complianceTasks)
+                  ? complianceTasks.filter((t: any) => {
+                      const st = String(t?.status || "").toLowerCase();
+                      return (
+                        st.includes("done") ||
+                        st.includes("complet") ||
+                        t?.months?.[new Date().getMonth()] === "done"
+                      );
+                    }).length
+                  : 0,
+              }}
+            />
+          ) : isWebStaff && !isTabAllowed(activeTab) ? (
             <div className="relative min-h-[70vh] flex items-center justify-center">
               <div className="absolute inset-0 pointer-events-none select-none blur-md opacity-25 overflow-hidden">
                 {renderContent()}
