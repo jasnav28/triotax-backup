@@ -88,7 +88,29 @@ import { ThemeToggle } from "@/app/components/ui/theme-toggle";
 import { StockTicker } from "./stock-ticker";
 import { ScrollingAdBanner } from "./scrolling-ad-banner";
 import { MarketingStaffPortal } from "./marketing-staff-portal";
-import { WorkspaceHub, WorkspaceModule, WORKSPACE_MODULE_TABS } from "./workspace-hub";
+import { WorkspaceHub, WorkspaceModule, WORKSPACE_MODULE_TABS, MODULE_THEMES } from "./workspace-hub";
+import { BooksOverview, downloadCompiledBooksCsv } from "./books-overview";
+import {
+  PeopleOverview,
+  PeopleEmployees,
+  PeopleAttendance,
+  PeopleLeaves,
+  PeopleAdvances,
+  PeopleReimbursements,
+  PeoplePayslips,
+  PeopleReports,
+  AttendanceRecord,
+  LeaveRequest,
+  AdvanceRecord,
+  ReimbursementRecord,
+} from "./people-module";
+import {
+  ComplianceOverview,
+  ComplianceCategoryView,
+  ComplianceCalendar,
+  ComplianceReports,
+} from "./compliance-module";
+import { DocsOverview, DocsCategoryView } from "./docs-module";
 import jsPDF from "jspdf";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Cell, PieChart, Pie, Legend } from "recharts";
 
@@ -1110,7 +1132,10 @@ interface UserDashboardProps {
 export const UserDashboard: React.FC<UserDashboardProps> = ({ onLogout, username = "user", initialTab = "home" }) => {
   const normalizeTab = (tab?: string) => {
     if (!tab || tab === "dashboard" || tab === "home") return "home";
-    if (tab === "expenses") return "home";
+    if (tab === "books" || tab === "books-home") return "books-home";
+    if (tab === "people" || tab === "people-home") return "people-home";
+    if (tab === "compliance" || tab === "compliance-home") return "compliance-home";
+    if (tab === "docs" || tab === "docs-home") return "docs-home";
     if (tab === "billing-software" || tab === "sales") return "sales";
     if (tab === "payrolls" || tab === "payroll") return "payroll";
     if (tab === "analytics") return "reports";
@@ -1221,6 +1246,23 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({ onLogout, username
   const isTabAllowed = (tabId: string) => {
     if (!isWebStaff) return true;
     const normalized = normalizeTab(tabId);
+    if (normalized === "books-home") {
+      return ["home", "sales", "purchases", "payments-tracker", "credit-ledger", "customers", "reports"].some((t) =>
+        staffPermissions.includes(t)
+      );
+    }
+    if (normalized === "expenses") {
+      return ["purchases", "payments-tracker", "home", "sales"].some((t) => staffPermissions.includes(t));
+    }
+    if (normalized.startsWith("people-")) {
+      return staffPermissions.includes("payroll");
+    }
+    if (normalized.startsWith("compliance-")) {
+      return staffPermissions.includes("compliance-tracker");
+    }
+    if (normalized.startsWith("docs-")) {
+      return staffPermissions.includes("documents");
+    }
     return staffPermissions.includes(normalized);
   };
 
@@ -1971,8 +2013,12 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
   const [paymentStatus, setPaymentStatus] = useState<"Cleared" | "Pending">("Cleared");
   const [paymentFilter, setPaymentFilter] = useState<"All" | "Inflow" | "Outflow" | "Pending">("All");
 
-  // --- Payrolls State ---
+  // --- Payrolls & People State ---
   const [employees, setEmployees] = useState<any[]>([]);
+  const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([]);
+  const [leaveRequests, setLeaveRequests] = useState<LeaveRequest[]>([]);
+  const [salaryAdvances, setSalaryAdvances] = useState<AdvanceRecord[]>([]);
+  const [reimbursements, setReimbursements] = useState<ReimbursementRecord[]>([]);
   const [isAddEmpOpen, setIsAddEmpOpen] = useState(false);
   const [empId, setEmpId] = useState("");
   const [empName, setEmpName] = useState("");
@@ -2185,6 +2231,18 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
         if (serverData.employees || localData?.employees) {
           setEmployees((serverData.employees || localData?.employees || []).filter((x: any) => !isMockRecord(x)));
         }
+        if (serverData.attendanceRecords || localData?.attendanceRecords) {
+          setAttendanceRecords(serverData.attendanceRecords || localData?.attendanceRecords || []);
+        }
+        if (serverData.leaveRequests || localData?.leaveRequests) {
+          setLeaveRequests(serverData.leaveRequests || localData?.leaveRequests || []);
+        }
+        if (serverData.salaryAdvances || localData?.salaryAdvances) {
+          setSalaryAdvances(serverData.salaryAdvances || localData?.salaryAdvances || []);
+        }
+        if (serverData.reimbursements || localData?.reimbursements) {
+          setReimbursements(serverData.reimbursements || localData?.reimbursements || []);
+        }
         if (serverData.documents || localData?.documents) {
           setDocuments((serverData.documents || localData?.documents || []).filter((x: any) => !isMockRecord(x)));
         }
@@ -2222,6 +2280,10 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
       }
 
       if (localData.employees) setEmployees(localData.employees.filter((x: any) => !isMockRecord(x)));
+      if (localData.attendanceRecords) setAttendanceRecords(localData.attendanceRecords);
+      if (localData.leaveRequests) setLeaveRequests(localData.leaveRequests);
+      if (localData.salaryAdvances) setSalaryAdvances(localData.salaryAdvances);
+      if (localData.reimbursements) setReimbursements(localData.reimbursements);
       if (localData.documents) setDocuments(localData.documents.filter((x: any) => !isMockRecord(x)));
     }
   };
@@ -2240,6 +2302,10 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
       payments: overrides.payments || payments,
       complianceTasks: overrides.complianceTasks || complianceTasks,
       employees: overrides.employees || employees,
+      attendanceRecords: overrides.attendanceRecords || attendanceRecords,
+      leaveRequests: overrides.leaveRequests || leaveRequests,
+      salaryAdvances: overrides.salaryAdvances || salaryAdvances,
+      reimbursements: overrides.reimbursements || reimbursements,
       documents: overrides.documents || documents
     };
 
@@ -8634,13 +8700,31 @@ case "sales":
                 <h1 className="text-xl font-bold text-gray-900 dark:text-white tracking-tight">Reports & Financial Statements</h1>
                 <p className="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">Executive statements, GSTR-1/3B tax liability summaries, and operational profit & loss snapshots</p>
               </div>
-              <button
-                onClick={handleTopPrimaryAction}
-                className="bg-black hover:bg-zinc-800 text-white font-semibold text-xs px-4 py-2.5 rounded-xl shadow-xs flex items-center gap-2 uppercase tracking-wide self-start sm:self-auto transition-all"
-              >
-                <Printer size={14} />
-                <span>+ PRINT REPORT</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                <button
+                  onClick={() =>
+                    downloadCompiledBooksCsv({
+                      companyName: companyProfile?.companyName || username,
+                      invoices: billingHistory,
+                      purchases,
+                      expenses,
+                      payments,
+                    })
+                  }
+                  className="bg-[#5D4373] hover:bg-[#4B355F] text-white font-semibold text-xs px-4 py-2.5 rounded-xl shadow-xs flex items-center gap-2 uppercase tracking-wide transition-all cursor-pointer"
+                  title="Download compiled Sales, Purchases, Expenses, and Payments report (Excel / CSV)"
+                >
+                  <Download size={14} />
+                  <span>Export Compiled CSV</span>
+                </button>
+                <button
+                  onClick={handleTopPrimaryAction}
+                  className="bg-black hover:bg-zinc-800 text-white font-semibold text-xs px-4 py-2.5 rounded-xl shadow-xs flex items-center gap-2 uppercase tracking-wide transition-all cursor-pointer"
+                >
+                  <Printer size={14} />
+                  <span>+ PRINT REPORT</span>
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -8671,6 +8755,51 @@ case "sales":
                   <span className="text-[11px] font-semibold text-gray-500 uppercase">Net GST Payable</span>
                   <p className="text-xl font-bold text-blue-600">₹{netGstPayable.toFixed(2)}</p>
                   <p className="text-[11px] text-gray-400">Cash ledger liability to offset</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-gray-100/90 dark:border-zinc-800 shadow-xs p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-bold text-gray-900 dark:text-white">Compiled Periodical Books Report</h2>
+                  <p className="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">
+                    Sales, Purchases, Expenses, and Payments compiled into a single Excel-ready CSV file
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadCompiledBooksCsv({
+                      companyName: companyProfile?.companyName || username,
+                      invoices: billingHistory,
+                      purchases,
+                      expenses,
+                      payments,
+                    })
+                  }
+                  className="bg-[#5D4373] hover:bg-[#4B355F] text-white font-semibold text-xs px-4 py-2.5 rounded-xl shadow-xs flex items-center gap-2 transition-colors self-start sm:self-auto cursor-pointer"
+                >
+                  <Download size={14} />
+                  <span>Download Excel / CSV</span>
+                </button>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-zinc-800/60 border border-slate-100 dark:border-zinc-700/60">
+                  <span className="text-[10px] font-bold uppercase text-slate-400">Sales</span>
+                  <p className="text-base font-bold text-slate-900 dark:text-white mt-0.5">{billingHistory.length} invoices</p>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-zinc-800/60 border border-slate-100 dark:border-zinc-700/60">
+                  <span className="text-[10px] font-bold uppercase text-slate-400">Purchases</span>
+                  <p className="text-base font-bold text-slate-900 dark:text-white mt-0.5">{purchases.length} bills</p>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-zinc-800/60 border border-slate-100 dark:border-zinc-700/60">
+                  <span className="text-[10px] font-bold uppercase text-slate-400">Expenses</span>
+                  <p className="text-base font-bold text-slate-900 dark:text-white mt-0.5">{expenses.length} entries</p>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-zinc-800/60 border border-slate-100 dark:border-zinc-700/60">
+                  <span className="text-[10px] font-bold uppercase text-slate-400">Payments</span>
+                  <p className="text-base font-bold text-slate-900 dark:text-white mt-0.5">{payments.length} transactions</p>
                 </div>
               </div>
             </div>
@@ -9146,6 +9275,73 @@ case "sales":
       ],
     },
   ];
+  // Distinct module color theme (keeps #003153 navy for Hub/All, #5D4373 plum for Books, etc.)
+  const moduleTheme = MODULE_THEMES[workspaceModule] || MODULE_THEMES.hub;
+
+  const booksNavSections = [
+    {
+      title: "BOOKS",
+      items: [
+        { id: "books-home", label: "Home", icon: Home },
+        { id: "sales", label: "Sales", icon: CreditCard },
+        { id: "purchases", label: "Purchases", icon: ShoppingCart },
+        { id: "expenses", label: "Expenses", icon: Receipt },
+        { id: "payments-tracker", label: "Payments", icon: Wallet },
+        { id: "reports", label: "Reports", icon: BarChart3 },
+      ],
+    },
+  ];
+
+  const peopleNavSections = [
+    {
+      title: "PEOPLE",
+      items: [
+        { id: "people-home", label: "Overview", icon: Home },
+        { id: "people-employees", label: "Employees", icon: Users },
+        { id: "people-attendance", label: "Attendance", icon: CheckCircle2 },
+        { id: "people-leaves", label: "Leave Management", icon: Calendar },
+        { id: "payroll", label: "Payroll", icon: Wallet },
+        { id: "people-advances", label: "Advances", icon: ArrowUpRight },
+        { id: "people-reimbursements", label: "Reimbursements", icon: Receipt },
+        { id: "people-payslips", label: "Pay slips", icon: FileText },
+        { id: "people-reports", label: "Reports", icon: BarChart3 },
+      ],
+    },
+  ];
+
+  const complianceNavSections = [
+    {
+      title: "COMPLIANCE",
+      items: [
+        { id: "compliance-home", label: "Overview", icon: Home },
+        { id: "compliance-gst", label: "GST Returns", icon: FileText },
+        { id: "compliance-tds", label: "TDS", icon: Shield },
+        { id: "compliance-itr-roc", label: "Income Tax & ROC Filings", icon: Building2 },
+        { id: "compliance-pf-esi", label: "PF ESI & PT", icon: Users },
+        { id: "compliance-licences", label: "Licences", icon: CheckCircle },
+        { id: "compliance-labour", label: "Labour Compliance", icon: Briefcase },
+        { id: "compliance-calendar", label: "Due-date Calendar", icon: Calendar },
+        { id: "compliance-reports", label: "Reports", icon: BarChart3 },
+      ],
+    },
+  ];
+
+  const docsNavSections = [
+    {
+      title: "DOCUMENTS",
+      items: [
+        { id: "docs-home", label: "Overview", icon: Home },
+        { id: "documents", label: "All Documents", icon: Folder },
+        { id: "docs-certificates", label: "Certificates", icon: CheckCircle },
+        { id: "docs-agreements", label: "Agreements", icon: Shield },
+        { id: "docs-employees", label: "Employee Files", icon: Users },
+        { id: "docs-shared", label: "Shared with me", icon: Clock },
+        { id: "docs-approvals", label: "Approvals", icon: CheckCircle2 },
+        { id: "docs-others", label: "Others", icon: FileText },
+      ],
+    },
+  ];
+
   const activeModuleAllowedTabs =
     workspaceModule !== "hub" && workspaceModule !== "all"
       ? WORKSPACE_MODULE_TABS[workspaceModule]
@@ -9153,6 +9349,14 @@ case "sales":
   const navSections =
     workspaceModule === "hub"
       ? hubNavSections
+      : workspaceModule === "books"
+      ? booksNavSections
+      : workspaceModule === "people"
+      ? peopleNavSections
+      : workspaceModule === "compliance"
+      ? complianceNavSections
+      : workspaceModule === "docs"
+      ? docsNavSections
       : activeModuleAllowedTabs
       ? allNavSections
           .map((section) => {
@@ -9167,7 +9371,7 @@ case "sales":
 
   const SidebarContent = () => (
     <div
-      style={{ backgroundColor: "#003153" }}
+      style={{ backgroundColor: moduleTheme.sidebarBg }}
       className={`flex flex-col h-full text-white border-r border-white/10 transition-all duration-300 select-none font-sans ${
         isSidebarCollapsed ? "w-[68px]" : "w-60"
       }`}
@@ -9293,16 +9497,17 @@ case "sales":
                   }}
                   title={allowed ? tab.label : `${tab.label} (Locked)`}
                   aria-disabled={!allowed}
+                  style={isActive ? { backgroundColor: moduleTheme.activePillBg } : undefined}
                   className={`w-full transition-all flex items-center font-medium rounded-xl ${
                     isSidebarCollapsed
                       ? "justify-center p-2.5"
-                      : "justify-between px-3.5 py-2 text-xs uppercase tracking-wider"
+                      : "justify-between px-3.5 py-2.5 text-xs tracking-wide"
                   } ${
                     !allowed
                       ? "text-white/40 cursor-not-allowed hover:bg-white/5 relative"
                       : isActive
-                      ? "bg-white/15 text-white font-bold shadow-xs backdrop-blur-xs cursor-pointer"
-                      : "text-white/70 hover:text-white hover:bg-white/10 cursor-pointer"
+                      ? "text-white font-bold shadow-sm cursor-pointer"
+                      : "text-white/75 hover:text-white hover:bg-white/10 cursor-pointer"
                   }`}
                 >
                   <div
@@ -9339,10 +9544,21 @@ case "sales":
         ))}
       </div>
 
-      {/* Bottom User Profile Section matching Synapse layout */}
+      {/* Bottom User Profile & Workspace Status Footer */}
       <div className={`border-t border-white/10 ${
         isSidebarCollapsed ? "p-2 space-y-2 flex flex-col items-center" : "p-3 space-y-2.5"
       }`}>
+        {!isSidebarCollapsed && workspaceModule === "books" && (
+          <div className="px-2 pt-0.5 pb-1 text-[11px] space-y-1">
+            <p className="text-white/60 truncate">
+              Workspace: <span className="text-white/85 font-semibold">{companyProfile?.companyName || username}</span>
+            </p>
+            <p className="flex items-center gap-1.5 text-emerald-300 font-medium">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              All systems operational
+            </p>
+          </div>
+        )}
         {isSidebarCollapsed ? (
           <>
             <div
@@ -9410,12 +9626,12 @@ case "sales":
 
   return (
     <div
-      style={{ backgroundColor: "#003153" }}
+      style={{ backgroundColor: moduleTheme.sidebarBg }}
       className="flex h-screen text-gray-900 dark:text-zinc-100 transition-colors duration-200 overflow-hidden font-sans"
     >
       {/* Desktop Sidebar with dynamic width and smooth transition (always visible including Page-1 Hub!) */}
       <aside
-        style={{ backgroundColor: "#003153" }}
+        style={{ backgroundColor: moduleTheme.sidebarBg }}
         className={`hidden md:block h-full flex-shrink-0 transition-all duration-300 ease-in-out ${
           isSidebarCollapsed ? "w-[68px]" : "w-60"
         }`}
@@ -9439,7 +9655,7 @@ case "sales":
               exit={{ x: "-100%" }}
               transition={{ type: "spring", damping: 25, stiffness: 200 }}
               className="w-60 h-full"
-              style={{ backgroundColor: "#003153" }}
+              style={{ backgroundColor: moduleTheme.sidebarBg }}
               onClick={(e) => e.stopPropagation()}
             >
               <SidebarContent />
@@ -9448,15 +9664,15 @@ case "sales":
         )}
       </AnimatePresence>
 
-      {/* Main Content Area (ALWAYS shares the exact #003153 header bar!) */}
+      {/* Main Content Area (ALWAYS shares the exact module-colored top header bar!) */}
       <div
-        style={{ backgroundColor: "#003153" }}
+        style={{ backgroundColor: moduleTheme.headerBg }}
         className="flex-1 flex flex-col h-full overflow-hidden"
       >
-        {/* Top Header Bar styled with #003153 matching reference image */}
+        {/* Top Header Bar styled with module theme color */}
         <header
-          style={{ backgroundColor: "#003153" }}
-          className="h-14 px-4 sm:px-8 text-white flex items-center justify-between flex-shrink-0 select-none"
+          style={{ backgroundColor: moduleTheme.headerBg }}
+          className="h-14 px-4 sm:px-8 text-white flex items-center justify-between flex-shrink-0 select-none transition-colors duration-300"
         >
           <div className="flex items-center gap-2 sm:gap-3">
             <button
@@ -9907,6 +10123,306 @@ case "sales":
                       );
                     }).length
                   : 0,
+              }}
+            />
+          ) : activeTab === "books-home" ? (
+            <BooksOverview
+              companyName={companyProfile?.companyName || username}
+              invoices={billingHistory}
+              purchases={purchases}
+              expenses={expenses}
+              payments={payments}
+              onNavigateTab={(t) => {
+                setActiveTab(t);
+                window.history.pushState(null, "", `/${username}-user/${t}`);
+              }}
+              onViewInvoice={(inv) => setActiveViewInvoice(inv)}
+              onCreateInvoice={() => {
+                setActiveTab("sales");
+                setSalesSubTab("invoices");
+              }}
+              onCreateCustomer={() => {
+                setActiveTab("sales");
+                setSalesSubTab("clients");
+              }}
+              onCreatePurchase={() => {
+                setActiveTab("purchases");
+                setIsAddPurchaseOpen(true);
+              }}
+              onCreateExpense={() => {
+                setActiveTab("expenses");
+                setIsAddExpenseOpen(true);
+              }}
+              onCreatePayment={() => {
+                setActiveTab("payments-tracker");
+                setIsAddPaymentOpen(true);
+              }}
+            />
+          ) : activeTab === "people-home" ? (
+            <PeopleOverview
+              employees={employees}
+              attendanceRecords={attendanceRecords}
+              leaveRequests={leaveRequests}
+              salaryAdvances={salaryAdvances}
+              reimbursements={reimbursements}
+              onNavigateTab={(t) => {
+                setActiveTab(t);
+                window.history.pushState(null, "", `/${username}-user/${t}`);
+              }}
+              onAddEmployee={(newEmp) => {
+                const updated = [newEmp, ...employees];
+                setEmployees(updated);
+                saveAllData({ employees: updated });
+              }}
+            />
+          ) : activeTab === "people-employees" ? (
+            <PeopleEmployees
+              employees={employees}
+              onAddEmployee={(newEmp) => {
+                const updated = [newEmp, ...employees];
+                setEmployees(updated);
+                saveAllData({ employees: updated });
+              }}
+              onDeleteEmployee={handleDeleteEmployee}
+              onToggleStatus={handleToggleEmpStatus}
+              onNavigateTab={(t) => {
+                setActiveTab(t);
+                window.history.pushState(null, "", `/${username}-user/${t}`);
+              }}
+            />
+          ) : activeTab === "people-attendance" ? (
+            <PeopleAttendance
+              employees={employees}
+              attendanceRecords={attendanceRecords}
+              onSaveAttendance={(next) => {
+                setAttendanceRecords(next);
+                saveAllData({ attendanceRecords: next });
+              }}
+            />
+          ) : activeTab === "people-leaves" ? (
+            <PeopleLeaves
+              employees={employees}
+              leaveRequests={leaveRequests}
+              onSaveLeaves={(next) => {
+                setLeaveRequests(next);
+                saveAllData({ leaveRequests: next });
+              }}
+            />
+          ) : activeTab === "people-advances" ? (
+            <PeopleAdvances
+              employees={employees}
+              salaryAdvances={salaryAdvances}
+              onSaveAdvances={(next) => {
+                setSalaryAdvances(next);
+                saveAllData({ salaryAdvances: next });
+              }}
+            />
+          ) : activeTab === "people-reimbursements" ? (
+            <PeopleReimbursements
+              employees={employees}
+              reimbursements={reimbursements}
+              onSaveReimbursements={(next) => {
+                setReimbursements(next);
+                saveAllData({ reimbursements: next });
+              }}
+            />
+          ) : activeTab === "people-payslips" ? (
+            <PeoplePayslips
+              companyName={companyProfile?.companyName || username}
+              companyAddress={companyProfile?.address || ""}
+              employees={employees}
+            />
+          ) : activeTab === "people-reports" ? (
+            <PeopleReports
+              companyName={companyProfile?.companyName || username}
+              employees={employees}
+              attendanceRecords={attendanceRecords}
+              leaveRequests={leaveRequests}
+              salaryAdvances={salaryAdvances}
+              reimbursements={reimbursements}
+              onNavigateTab={(t) => {
+                setActiveTab(t);
+                window.history.pushState(null, "", `/${username}-user/${t}`);
+              }}
+            />
+          ) : activeTab === "compliance-home" ? (
+            <ComplianceOverview
+              complianceTasks={complianceTasks}
+              onSaveTasks={(next) => {
+                setComplianceTasks(next);
+                saveAllData({ complianceTasks: next });
+              }}
+              onNavigateTab={(t) => {
+                setActiveTab(t);
+                window.history.pushState(null, "", `/${username}-user/${t}`);
+              }}
+            />
+          ) : activeTab === "compliance-gst" ? (
+            <ComplianceCategoryView
+              categoryKey="gst"
+              complianceTasks={complianceTasks}
+              onSaveTasks={(next) => {
+                setComplianceTasks(next);
+                saveAllData({ complianceTasks: next });
+              }}
+              onNavigateTab={(t) => {
+                setActiveTab(t);
+                window.history.pushState(null, "", `/${username}-user/${t}`);
+              }}
+            />
+          ) : activeTab === "compliance-tds" ? (
+            <ComplianceCategoryView
+              categoryKey="tds"
+              complianceTasks={complianceTasks}
+              onSaveTasks={(next) => {
+                setComplianceTasks(next);
+                saveAllData({ complianceTasks: next });
+              }}
+              onNavigateTab={(t) => {
+                setActiveTab(t);
+                window.history.pushState(null, "", `/${username}-user/${t}`);
+              }}
+            />
+          ) : activeTab === "compliance-itr-roc" ? (
+            <ComplianceCategoryView
+              categoryKey="itr-roc"
+              complianceTasks={complianceTasks}
+              onSaveTasks={(next) => {
+                setComplianceTasks(next);
+                saveAllData({ complianceTasks: next });
+              }}
+              onNavigateTab={(t) => {
+                setActiveTab(t);
+                window.history.pushState(null, "", `/${username}-user/${t}`);
+              }}
+            />
+          ) : activeTab === "compliance-pf-esi" ? (
+            <ComplianceCategoryView
+              categoryKey="pf-esi"
+              complianceTasks={complianceTasks}
+              onSaveTasks={(next) => {
+                setComplianceTasks(next);
+                saveAllData({ complianceTasks: next });
+              }}
+              onNavigateTab={(t) => {
+                setActiveTab(t);
+                window.history.pushState(null, "", `/${username}-user/${t}`);
+              }}
+            />
+          ) : activeTab === "compliance-licences" ? (
+            <ComplianceCategoryView
+              categoryKey="licences"
+              complianceTasks={complianceTasks}
+              onSaveTasks={(next) => {
+                setComplianceTasks(next);
+                saveAllData({ complianceTasks: next });
+              }}
+              onNavigateTab={(t) => {
+                setActiveTab(t);
+                window.history.pushState(null, "", `/${username}-user/${t}`);
+              }}
+            />
+          ) : activeTab === "compliance-labour" ? (
+            <ComplianceCategoryView
+              categoryKey="labour"
+              complianceTasks={complianceTasks}
+              onSaveTasks={(next) => {
+                setComplianceTasks(next);
+                saveAllData({ complianceTasks: next });
+              }}
+              onNavigateTab={(t) => {
+                setActiveTab(t);
+                window.history.pushState(null, "", `/${username}-user/${t}`);
+              }}
+            />
+          ) : activeTab === "compliance-calendar" ? (
+            <ComplianceCalendar
+              complianceTasks={complianceTasks}
+              onNavigateTab={(t) => {
+                setActiveTab(t);
+                window.history.pushState(null, "", `/${username}-user/${t}`);
+              }}
+            />
+          ) : activeTab === "compliance-reports" ? (
+            <ComplianceReports
+              companyName={companyProfile?.companyName || username}
+              complianceTasks={complianceTasks}
+              onNavigateTab={(t) => {
+                setActiveTab(t);
+                window.history.pushState(null, "", `/${username}-user/${t}`);
+              }}
+            />
+          ) : activeTab === "docs-home" ? (
+            <DocsOverview
+              documents={documents}
+              uploadedByName={isWebStaff ? staffDisplayName || username : username}
+              onSaveDocuments={(next) => {
+                setDocuments(next);
+                saveAllData({ documents: next });
+              }}
+              onNavigateTab={(t) => {
+                setActiveTab(t);
+                window.history.pushState(null, "", `/${username}-user/${t}`);
+              }}
+            />
+          ) : activeTab === "docs-certificates" ? (
+            <DocsCategoryView
+              sectionKey="certificates"
+              documents={documents}
+              uploadedByName={isWebStaff ? staffDisplayName || username : username}
+              onSaveDocuments={(next) => {
+                setDocuments(next);
+                saveAllData({ documents: next });
+              }}
+            />
+          ) : activeTab === "docs-agreements" ? (
+            <DocsCategoryView
+              sectionKey="agreements"
+              documents={documents}
+              uploadedByName={isWebStaff ? staffDisplayName || username : username}
+              onSaveDocuments={(next) => {
+                setDocuments(next);
+                saveAllData({ documents: next });
+              }}
+            />
+          ) : activeTab === "docs-employees" ? (
+            <DocsCategoryView
+              sectionKey="employees"
+              documents={documents}
+              uploadedByName={isWebStaff ? staffDisplayName || username : username}
+              onSaveDocuments={(next) => {
+                setDocuments(next);
+                saveAllData({ documents: next });
+              }}
+            />
+          ) : activeTab === "docs-shared" ? (
+            <DocsCategoryView
+              sectionKey="shared"
+              documents={documents}
+              uploadedByName={isWebStaff ? staffDisplayName || username : username}
+              onSaveDocuments={(next) => {
+                setDocuments(next);
+                saveAllData({ documents: next });
+              }}
+            />
+          ) : activeTab === "docs-approvals" ? (
+            <DocsCategoryView
+              sectionKey="approvals"
+              documents={documents}
+              uploadedByName={isWebStaff ? staffDisplayName || username : username}
+              onSaveDocuments={(next) => {
+                setDocuments(next);
+                saveAllData({ documents: next });
+              }}
+            />
+          ) : activeTab === "docs-others" ? (
+            <DocsCategoryView
+              sectionKey="others"
+              documents={documents}
+              uploadedByName={isWebStaff ? staffDisplayName || username : username}
+              onSaveDocuments={(next) => {
+                setDocuments(next);
+                saveAllData({ documents: next });
               }}
             />
           ) : isWebStaff && !isTabAllowed(activeTab) ? (

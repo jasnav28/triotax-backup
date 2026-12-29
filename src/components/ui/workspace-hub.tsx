@@ -28,10 +28,95 @@ export interface HubModuleDef {
 }
 
 export const WORKSPACE_MODULE_TABS: Record<Exclude<WorkspaceModule, "hub" | "all">, string[]> = {
-  books: ["customers", "sales", "purchases", "payments-tracker", "credit-ledger", "reports"],
-  people: ["payroll"],
-  compliance: ["compliance-tracker", "reports"],
-  docs: ["documents"],
+  books: ["books-home", "customers", "sales", "purchases", "expenses", "payments-tracker", "credit-ledger", "reports"],
+  people: [
+    "people-home",
+    "people-employees",
+    "people-attendance",
+    "people-leaves",
+    "payroll",
+    "people-advances",
+    "people-reimbursements",
+    "people-payslips",
+    "people-reports",
+  ],
+  compliance: [
+    "compliance-home",
+    "compliance-gst",
+    "compliance-tds",
+    "compliance-itr-roc",
+    "compliance-pf-esi",
+    "compliance-licences",
+    "compliance-labour",
+    "compliance-calendar",
+    "compliance-reports",
+    "compliance-tracker",
+    "reports",
+  ],
+  docs: [
+    "docs-home",
+    "documents",
+    "docs-certificates",
+    "docs-agreements",
+    "docs-employees",
+    "docs-shared",
+    "docs-approvals",
+    "docs-others",
+  ],
+};
+
+export const MODULE_THEMES: Record<
+  WorkspaceModule,
+  {
+    sidebarBg: string;
+    headerBg: string;
+    activePillBg: string;
+    accentBadgeBg: string;
+    label: string;
+  }
+> = {
+  hub: {
+    sidebarBg: "#003153",
+    headerBg: "#003153",
+    activePillBg: "rgba(255,255,255,0.18)",
+    accentBadgeBg: "rgba(56,189,248,0.22)",
+    label: "HUB",
+  },
+  all: {
+    sidebarBg: "#003153",
+    headerBg: "#003153",
+    activePillBg: "rgba(255,255,255,0.18)",
+    accentBadgeBg: "rgba(56,189,248,0.22)",
+    label: "ALL MODULES",
+  },
+  books: {
+    sidebarBg: "#5D4373",
+    headerBg: "#5D4373",
+    activePillBg: "#E11D48",
+    accentBadgeBg: "rgba(225,29,72,0.25)",
+    label: "BOOKS",
+  },
+  people: {
+    sidebarBg: "#1A4F60",
+    headerBg: "#1A4F60",
+    activePillBg: "#2563EB",
+    accentBadgeBg: "rgba(37,99,235,0.28)",
+    label: "PEOPLE",
+  },
+  compliance: {
+    sidebarBg: "#16375B",
+    headerBg: "#16375B",
+    activePillBg: "#D97706",
+    accentBadgeBg: "rgba(217,119,6,0.28)",
+    label: "COMPLIANCE",
+  },
+  docs: {
+    sidebarBg: "#111C2D",
+    headerBg: "#111C2D",
+    activePillBg: "#059669",
+    accentBadgeBg: "rgba(5,150,105,0.28)",
+    label: "DOCS MANAGEMENT",
+  },
 };
 
 const COMPLIANCE_TICKER_ITEMS = [
@@ -88,7 +173,7 @@ export function WorkspaceHub({
       iconBg: "bg-rose-50 dark:bg-rose-500/15",
       iconColor: "text-rose-600 dark:text-rose-400",
       hoverRing: "hover:border-rose-200 dark:hover:border-rose-500/40 hover:shadow-rose-100/70 dark:hover:shadow-rose-950/30",
-      defaultTab: WORKSPACE_MODULE_TABS.books.find(canAccessTab) || "sales",
+      defaultTab: "books-home",
     },
     {
       key: "people",
@@ -99,7 +184,7 @@ export function WorkspaceHub({
       iconBg: "bg-blue-600",
       iconColor: "text-white",
       hoverRing: "hover:border-blue-200 dark:hover:border-blue-500/40 hover:shadow-blue-100/70 dark:hover:shadow-blue-950/30",
-      defaultTab: "payroll",
+      defaultTab: "people-home",
     },
     {
       key: "compliance",
@@ -110,7 +195,7 @@ export function WorkspaceHub({
       iconBg: "bg-amber-500",
       iconColor: "text-white",
       hoverRing: "hover:border-amber-200 dark:hover:border-amber-500/40 hover:shadow-amber-100/70 dark:hover:shadow-amber-950/30",
-      defaultTab: WORKSPACE_MODULE_TABS.compliance.find(canAccessTab) || "compliance-tracker",
+      defaultTab: "compliance-home",
     },
     {
       key: "docs",
@@ -121,7 +206,7 @@ export function WorkspaceHub({
       iconBg: "bg-emerald-50 dark:bg-emerald-500/15",
       iconColor: "text-emerald-500 dark:text-emerald-400",
       hoverRing: "hover:border-emerald-200 dark:hover:border-emerald-500/40 hover:shadow-emerald-100/70 dark:hover:shadow-emerald-950/30",
-      defaultTab: "documents",
+      defaultTab: "docs-home",
     },
   ];
 
