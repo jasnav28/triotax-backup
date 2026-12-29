@@ -1,8 +1,17 @@
-import React, { useRef, useEffect, useState } from "react";
-import { Eye, EyeOff, Maximize2, Minimize2, Play, Pause, RotateCcw, Sun, Moon, Building2, Receipt, ShieldCheck, Users, CheckCircle2 } from "lucide-react";
-import { motion } from "framer-motion";
+import React, { useState } from "react";
+import {
+  Eye,
+  EyeOff,
+  Sun,
+  Moon,
+  BarChart3,
+  Users,
+  ShieldCheck,
+  FolderOpen,
+  Building2,
+  Briefcase,
+} from "lucide-react";
 
-// Custom Input Component
 interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
   className?: string;
 }
@@ -10,191 +19,9 @@ interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
 const Input = ({ className = "", ...props }: InputProps) => {
   return (
     <input
-      className={`flex h-11 w-full rounded-xl border bg-white dark:bg-zinc-800 px-3.5 py-2.5 text-sm text-gray-900 dark:text-white border-gray-200 dark:border-zinc-700 placeholder:text-gray-400 dark:placeholder:text-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:border-blue-500 disabled:cursor-not-allowed disabled:opacity-50 transition-all ${className}`}
+      className={`flex h-11 w-full rounded-lg border bg-white dark:bg-zinc-900 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white border-slate-200 dark:border-zinc-700 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#003153]/25 focus-visible:border-[#003153] dark:focus-visible:border-sky-400 disabled:cursor-not-allowed disabled:opacity-50 transition-all ${className}`}
       {...props}
     />
-  );
-};
-
-// Canvas-Based Ultra-Smooth Frame Animation Player
-const FrameAnimationPlayer = ({ isDarkMode }: { isDarkMode?: boolean }) => {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const [isPlaying, setIsPlaying] = useState(true);
-  const [isFullscreen, setIsFullscreen] = useState(false);
-  const [loadingProgress, setLoadingProgress] = useState(0);
-  const [isLoaded, setIsLoaded] = useState(false);
-
-  const totalFrames = 300;
-  const imagesRef = useRef<HTMLImageElement[]>([]);
-  const currentFrameRef = useRef(1);
-  const animationFrameRef = useRef<number | null>(null);
-  const lastFrameTimeRef = useRef(performance.now());
-  const fps = 30;
-  const frameInterval = 1000 / fps;
-
-  // Preload frames asynchronously into memory
-  useEffect(() => {
-    let isCancelled = false;
-    let loadedCount = 0;
-    const images: HTMLImageElement[] = [];
-
-    for (let i = 1; i <= totalFrames; i++) {
-      const paddedNum = String(i).padStart(5, "0");
-      const img = new Image();
-      img.src = `/frames/frame_${paddedNum}.webp`;
-
-      const handleLoad = () => {
-        if (isCancelled) return;
-        loadedCount++;
-        setLoadingProgress(Math.floor((loadedCount / totalFrames) * 100));
-        if (loadedCount >= Math.min(30, totalFrames)) {
-          setIsLoaded(true);
-        }
-      };
-
-      img.onload = handleLoad;
-      img.onerror = handleLoad;
-      images.push(img);
-    }
-
-    imagesRef.current = images;
-
-    return () => {
-      isCancelled = true;
-    };
-  }, []);
-
-  // Canvas GPU-Accelerated Un-cropped Animation Loop
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    const render = (now: number) => {
-      if (isPlaying) {
-        const elapsed = now - lastFrameTimeRef.current;
-        if (elapsed >= frameInterval) {
-          currentFrameRef.current = (currentFrameRef.current % totalFrames) + 1;
-          lastFrameTimeRef.current = now - (elapsed % frameInterval);
-        }
-      }
-
-      const currentImg = imagesRef.current[currentFrameRef.current - 1];
-      const width = canvas.width;
-      const height = canvas.height;
-
-      // Seamless background fill matching frame color
-      ctx.fillStyle = isDarkMode ? "#090d16" : "#f4f6f8";
-      ctx.fillRect(0, 0, width, height);
-
-      if (currentImg && currentImg.complete && currentImg.naturalWidth > 0) {
-        // Use Math.min so the full 1280x720 video frame & logo are 100% visible without any cropping on left or right
-        const imgW = currentImg.naturalWidth;
-        const imgH = currentImg.naturalHeight;
-        const scale = Math.min(width / imgW, height / imgH);
-        const drawW = imgW * scale;
-        const drawH = imgH * scale;
-        const x = (width - drawW) / 2;
-        const y = (height - drawH) / 2;
-
-        ctx.drawImage(currentImg, x, y, drawW, drawH);
-      }
-
-      animationFrameRef.current = requestAnimationFrame(render);
-    };
-
-    animationFrameRef.current = requestAnimationFrame(render);
-
-    return () => {
-      if (animationFrameRef.current) {
-        cancelAnimationFrame(animationFrameRef.current);
-      }
-    };
-  }, [isPlaying, isDarkMode, frameInterval]);
-
-  // Handle ResizeObserver for HD Canvas Resolution
-  useEffect(() => {
-    const container = containerRef.current;
-    const canvas = canvasRef.current;
-    if (!container || !canvas) return;
-
-    const resizeObserver = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const { width, height } = entry.contentRect;
-        const dpr = window.devicePixelRatio || 1;
-        canvas.width = width * dpr;
-        canvas.height = height * dpr;
-      }
-    });
-
-    resizeObserver.observe(container);
-    return () => resizeObserver.disconnect();
-  }, []);
-
-  // Fullscreen Handler
-  const toggleFullscreen = () => {
-    if (!containerRef.current) return;
-    if (!document.fullscreenElement) {
-      containerRef.current.requestFullscreen().then(() => setIsFullscreen(true)).catch(() => {});
-    } else {
-      document.exitFullscreen().then(() => setIsFullscreen(false)).catch(() => {});
-    }
-  };
-
-  const restartVideo = () => {
-    currentFrameRef.current = 1;
-    lastFrameTimeRef.current = performance.now();
-  };
-
-  return (
-    <div
-      ref={containerRef}
-      className="relative w-full h-full overflow-hidden bg-transparent flex items-center justify-center select-none"
-    >
-      <canvas ref={canvasRef} className="w-full h-full block" />
-
-      {/* Floating Control Capsule [ ⛶ ⏯ ↺ ] */}
-      <div className="absolute top-4 left-4 z-30 flex items-center gap-2 bg-black/60 backdrop-blur-md border border-white/15 px-3 py-1.5 rounded-xl shadow-2xl text-white">
-        <button
-          type="button"
-          onClick={toggleFullscreen}
-          title={isFullscreen ? "Exit Fullscreen" : "Fullscreen"}
-          className="p-1 hover:bg-white/20 rounded-lg transition-colors text-gray-200 hover:text-white"
-        >
-          {isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
-        </button>
-
-        <div className="w-[1px] h-4 bg-white/20 my-auto" />
-
-        <button
-          type="button"
-          onClick={() => setIsPlaying(!isPlaying)}
-          title={isPlaying ? "Pause Animation" : "Play Animation"}
-          className="p-1 hover:bg-white/20 rounded-lg transition-colors text-gray-200 hover:text-white"
-        >
-          {isPlaying ? <Pause size={16} /> : <Play size={16} />}
-        </button>
-
-        <button
-          type="button"
-          onClick={restartVideo}
-          title="Restart Animation"
-          className="p-1 hover:bg-white/20 rounded-lg transition-colors text-gray-200 hover:text-white"
-        >
-          <RotateCcw size={16} />
-        </button>
-      </div>
-
-      {/* Preloading Indicator */}
-      {!isLoaded && (
-        <div className="absolute inset-0 bg-slate-950/80 backdrop-blur-sm flex flex-col items-center justify-center gap-3 text-white z-10">
-          <div className="w-10 h-10 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
-          <p className="text-xs text-gray-300 font-medium">Loading smooth video frames... {loadingProgress}%</p>
-        </div>
-      )}
-    </div>
   );
 };
 
@@ -254,7 +81,10 @@ export const SignInCard = ({
         );
         if (found) {
           try {
-            localStorage.setItem("triotax_login_result", JSON.stringify({ success: true, username: found.username, role: "USER", accountType: "owner" }));
+            localStorage.setItem(
+              "triotax_login_result",
+              JSON.stringify({ success: true, username: found.username, role: "USER", accountType: "owner" })
+            );
           } catch {}
           if (onLogin) onLogin(username, password);
           return;
@@ -270,207 +100,238 @@ export const SignInCard = ({
     }
   };
 
+  const features = [
+    {
+      icon: BarChart3,
+      title: "Books & Invoicing",
+      desc: "Track sales, purchases & payments.",
+    },
+    {
+      icon: Users,
+      title: "People & Payroll",
+      desc: "Attendance, leaves & pay slips.",
+    },
+    {
+      icon: ShieldCheck,
+      title: "Tax & Compliance",
+      desc: "GST, TDS, ROC & renewals.",
+    },
+    {
+      icon: FolderOpen,
+      title: "Docs Management",
+      desc: "Secure vault for company files.",
+    },
+  ];
+
   return (
-    <div className={`w-full h-[calc(100vh-72px)] min-h-[550px] overflow-hidden flex flex-col md:flex-row bg-white dark:bg-zinc-950 ${isDark ? "dark" : ""}`}>
-      {/* Top-Right Theme Toggle */}
-      <div className="absolute top-4 right-6 z-30">
-        <button
-          type="button"
-          onClick={() => setIsDark(!isDark)}
-          className="p-2.5 rounded-xl bg-gray-100 dark:bg-zinc-800 text-gray-600 dark:text-gray-300 hover:text-black dark:hover:text-white transition-colors"
-          title="Toggle Theme"
-        >
-          {isDark ? <Sun size={18} /> : <Moon size={18} />}
-        </button>
-      </div>
+    <div className={isDark ? "dark" : ""}>
+      <div className="w-full min-h-[100dvh] lg:h-[calc(100dvh-72px)] lg:min-h-[620px] flex flex-col lg:flex-row bg-white dark:bg-zinc-950 relative overflow-hidden font-sans">
+        {/* LEFT 50% — Deep Corporate Brand Panel with bg.png Pattern & 2x2 Feature Grid */}
+        <section className="relative w-full lg:w-1/2 min-h-[380px] lg:min-h-full bg-[#001D33] text-white overflow-hidden flex flex-col justify-between p-8 sm:p-12 lg:p-14">
+          {/* Subtle textured background artwork */}
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 bg-cover bg-center opacity-25 scale-105"
+            style={{ backgroundImage: "url('/bg.png')" }}
+          />
+          <div
+            aria-hidden="true"
+            className="absolute inset-0"
+            style={{
+              background:
+                "radial-gradient(circle at 22% 20%, rgba(14, 165, 233, 0.22), transparent 48%), linear-gradient(155deg, rgba(0, 29, 51, 0.94) 0%, rgba(0, 49, 83, 0.88) 52%, rgba(2, 24, 43, 0.96) 100%)",
+            }}
+          />
 
-      {/* Left 50% Video Frame Panel with Services Showcase */}
-      <div className="w-full md:w-1/2 h-full relative overflow-hidden bg-[#f4f6f8] dark:bg-[#090d16] flex flex-col justify-between border-r border-slate-200/80 dark:border-zinc-800/80">
-        {/* TOP SECTION: TrioTax Corporate Services Header & Badges */}
-        <div className="w-full p-6 pb-2 z-20 flex-shrink-0">
-          <div className="flex items-center justify-between mb-2">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider bg-blue-600/10 text-blue-600 dark:bg-blue-400/10 dark:text-blue-400 border border-blue-500/20">
-              <span className="w-2 h-2 rounded-full bg-blue-600 dark:bg-blue-400 animate-pulse" />
-              TrioTax Business Suite
-            </span>
-            <span className="text-[11px] text-slate-500 dark:text-zinc-400 font-medium">Enterprise Tax & Corporate Services</span>
-          </div>
-
-          <h2 className="text-xl md:text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
-            Comprehensive Tax, Legal & Incorporation Services
-          </h2>
-
-          <div className="flex flex-wrap gap-1.5 mt-3">
-            {[
-              "GST Registration & Monthly Returns",
-              "Private Limited & LLP Incorporation",
-              "Trademark & Brand IP Protection",
-              "Annual ROC Compliance (MGT-7/AOC-4)",
-              "Income Tax Returns (ITR) & TDS",
-              "MSME Udyam & FSSAI Licensing"
-            ].map((srv) => (
-              <span
-                key={srv}
-                className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white/90 dark:bg-zinc-900/90 border border-slate-200/80 dark:border-zinc-800 text-slate-700 dark:text-zinc-300 shadow-2xs backdrop-blur-xs flex items-center gap-1.5"
-              >
-                <CheckCircle2 size={12} className="text-emerald-500 flex-shrink-0" />
-                {srv}
-              </span>
-            ))}
-          </div>
-        </div>
-
-        {/* CENTER SECTION: Smooth 3D Animation Video Player */}
-        <div className="flex-1 w-full min-h-[220px] max-h-[380px] relative overflow-hidden flex items-center justify-center my-auto">
-          <FrameAnimationPlayer isDarkMode={isDark} />
-        </div>
-
-        {/* BOTTOM SECTION: Core Services 4-Pillar Grid & Trust Indicators */}
-        <div className="w-full p-6 pt-2 z-20 flex-shrink-0">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <div className="p-3 rounded-xl bg-white/95 dark:bg-zinc-900/95 border border-slate-200/80 dark:border-zinc-800 shadow-2xs backdrop-blur-xs">
-              <div className="flex items-center gap-2 mb-1">
-                <div className="w-6 h-6 rounded-md bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center flex-shrink-0">
-                  <Building2 size={14} />
-                </div>
-                <span className="text-xs font-bold text-slate-900 dark:text-white">Business Incorporation</span>
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-zinc-400 leading-snug">
-                Pvt Ltd, LLP, OPC, Section 8, Trust & Partnership setup with DIN & DSC.
-              </p>
+          {/* Top Brand Header */}
+          <div className="relative z-10 flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-white/15 backdrop-blur-sm border border-white/20 flex items-center justify-center p-1.5 shadow-lg">
+              <img src="/logo.png" alt="Triotax" className="w-full h-full object-contain" />
             </div>
-
-            <div className="p-3 rounded-xl bg-white/95 dark:bg-zinc-900/95 border border-slate-200/80 dark:border-zinc-800 shadow-2xs backdrop-blur-xs">
-              <div className="flex items-center gap-2 mb-1">
-                <div className="w-6 h-6 rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center flex-shrink-0">
-                  <Receipt size={14} />
-                </div>
-                <span className="text-xs font-bold text-slate-900 dark:text-white">GST & Tax Invoicing</span>
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-zinc-400 leading-snug">
-                GSTR-1 & 3B filings, automated tax invoices, ITC reconciliation & e-way bills.
-              </p>
-            </div>
-
-            <div className="p-3 rounded-xl bg-white/95 dark:bg-zinc-900/95 border border-slate-200/80 dark:border-zinc-800 shadow-2xs backdrop-blur-xs">
-              <div className="flex items-center gap-2 mb-1">
-                <div className="w-6 h-6 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center flex-shrink-0">
-                  <ShieldCheck size={14} />
-                </div>
-                <span className="text-xs font-bold text-slate-900 dark:text-white">ROC Compliance & IP</span>
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-zinc-400 leading-snug">
-                Annual ROC (AOC-4, MGT-7), Director KYC, Trademark objection & registration.
-              </p>
-            </div>
-
-            <div className="p-3 rounded-xl bg-white/95 dark:bg-zinc-900/95 border border-slate-200/80 dark:border-zinc-800 shadow-2xs backdrop-blur-xs">
-              <div className="flex items-center gap-2 mb-1">
-                <div className="w-6 h-6 rounded-md bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400 flex items-center justify-center flex-shrink-0">
-                  <Users size={14} />
-                </div>
-                <span className="text-xs font-bold text-slate-900 dark:text-white">Payroll & Tax Audits</span>
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-zinc-400 leading-snug">
-                PF, ESIC remittance, payslips, TDS 24Q/26Q quarterly returns & Advance Tax.
-              </p>
-            </div>
-          </div>
-
-          <div className="mt-3 flex items-center justify-between text-[11px] text-slate-400 dark:text-zinc-500 border-t border-slate-200/60 dark:border-zinc-800/80 pt-2.5">
-            <span className="flex items-center gap-1 font-medium">✓ 100% Government Portal Synced</span>
-            <span className="flex items-center gap-1 font-medium">✓ Verified CA & Legal Experts</span>
-            <span className="flex items-center gap-1 font-medium">✓ Bank-Grade 256-Bit SSL</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Right 50% Sign In Form Panel */}
-      <div className="w-full md:w-1/2 h-1/2 md:h-full p-8 md:p-12 lg:p-16 flex flex-col justify-center items-center bg-white dark:bg-zinc-900 overflow-y-auto relative">
-        <div className="max-w-sm w-full mx-auto">
-          {/* Header */}
-          <h1 className="text-3xl md:text-4xl font-bold tracking-tight text-gray-900 dark:text-white mb-2">
-            Welcome Back
-          </h1>
-          <p className="text-sm text-gray-500 dark:text-zinc-400 mb-8">
-            Sign in to your authorized profile
-          </p>
-
-          {errorMsg && (
-            <div className="mb-5 p-3.5 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-red-600 dark:text-red-400 text-sm rounded-xl">
-              {errorMsg}
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {/* Email / Username */}
             <div>
-              <label htmlFor="username" className="block text-xs font-semibold text-gray-700 dark:text-zinc-300 mb-1.5">
-                Username / Email Address
-              </label>
-              <Input
-                id="username"
-                type="text"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder="Enter your username or email"
-                required
-              />
+              <p className="text-lg font-extrabold tracking-tight leading-none">
+                Triotax<span className="text-sky-400">.in</span>
+              </p>
+              <p className="text-[11px] font-medium text-sky-100/75 mt-1 tracking-wide">
+                Business · Tax · Compliance
+              </p>
             </div>
+          </div>
 
-            {/* Password */}
-            <div>
-              <label htmlFor="password" className="block text-xs font-semibold text-gray-700 dark:text-zinc-300 mb-1.5">
-                Password
-              </label>
-              <div className="relative">
-                <Input
-                  id="password"
-                  type={isPasswordVisible ? "text" : "password"}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter your password"
-                  required
-                  className="pr-10"
-                />
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  className="absolute inset-y-0 right-0 flex items-center pr-3.5 text-gray-400 hover:text-gray-600 dark:hover:text-zinc-300 transition-colors"
-                  onClick={() => setIsPasswordVisible(!isPasswordVisible)}
+          {/* Center Hero Copy & 2x2 Pillars */}
+          <div className="relative z-10 max-w-md my-10 lg:my-auto">
+            <h1 className="text-3xl sm:text-4xl lg:text-[42px] font-extrabold leading-[1.12] tracking-tight text-white">
+              Manage your business,
+              <br />
+              simplify your <span className="text-sky-400">compliance.</span>
+            </h1>
+
+            <p className="mt-4 text-sm sm:text-[15px] text-sky-100/75 leading-relaxed max-w-sm">
+              Triotax helps you handle invoicing, payroll, statutory filings, and documents — all in one powerful
+              platform.
+            </p>
+
+            {/* 2x2 Feature Grid matching reference */}
+            <div className="mt-9 grid grid-cols-1 sm:grid-cols-2 gap-x-7 gap-y-6">
+              {features.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <div key={item.title} className="space-y-2">
+                    <div className="w-9 h-9 rounded-lg bg-white/10 border border-white/15 backdrop-blur-xs flex items-center justify-center text-sky-300">
+                      <Icon size={17} strokeWidth={2} />
+                    </div>
+                    <div>
+                      <p className="text-sm font-bold text-white">{item.title}</p>
+                      <p className="text-xs text-sky-100/65 mt-0.5 leading-snug">{item.desc}</p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Subtle Bottom Watermark Icon matching reference */}
+          <div className="relative z-10 hidden lg:flex justify-center pt-4 pointer-events-none select-none">
+            <Building2 size={68} strokeWidth={1.3} className="text-white/15" />
+          </div>
+        </section>
+
+        {/* RIGHT 50% — Crisp Minimal Sign-In Form */}
+        <section className="relative w-full lg:w-1/2 flex-1 flex flex-col justify-center items-center px-6 sm:px-12 lg:px-16 py-12 bg-white dark:bg-zinc-950 overflow-y-auto">
+          {/* Theme toggle in top right */}
+          <button
+            type="button"
+            onClick={() => setIsDark(!isDark)}
+            className="absolute top-5 right-6 p-2 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-500 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
+            title="Toggle Theme"
+          >
+            {isDark ? <Sun size={16} /> : <Moon size={16} />}
+          </button>
+
+          <div className="w-full max-w-[380px]">
+            <h2 className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-slate-900 dark:text-white">
+              Welcome <span className="text-[#0284C7] dark:text-sky-400">Back!</span>
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-zinc-400 mt-1.5 mb-7">
+              Enter your credentials to access your account.
+            </p>
+
+            {errorMsg && (
+              <div className="mb-5 p-3 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 text-rose-600 dark:text-rose-400 text-xs font-semibold">
+                {errorMsg}
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div>
+                <label
+                  htmlFor="username"
+                  className="block text-xs font-bold text-slate-800 dark:text-zinc-200 mb-1.5"
                 >
-                  {isPasswordVisible ? <EyeOff size={18} /> : <Eye size={18} />}
-                </button>
-              </div>
-            </div>
-
-            {/* Remember me & Forgot password */}
-            <div className="flex items-center justify-between pt-1 pb-2">
-              <label className="flex items-center gap-2 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={rememberMe}
-                  onChange={(e) => setRememberMe(e.target.checked)}
-                  className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 transition-colors"
+                  Username / Email
+                </label>
+                <Input
+                  id="username"
+                  type="text"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder="name@example.com"
+                  required
                 />
-                <span className="text-xs text-gray-600 dark:text-zinc-400">Remember me</span>
-              </label>
+              </div>
 
-              <a href="#" className="text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 hover:underline">
-                Forgot password?
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label htmlFor="password" className="text-xs font-bold text-slate-800 dark:text-zinc-200">
+                    Password
+                  </label>
+                  <a
+                    href="/contact"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      alert("Please contact your Triotax administrator or business owner to reset your password.");
+                    }}
+                    className="text-xs font-semibold text-[#0284C7] dark:text-sky-400 hover:underline"
+                  >
+                    Forgot Password?
+                  </a>
+                </div>
+                <div className="relative">
+                  <Input
+                    id="password"
+                    type={isPasswordVisible ? "text" : "password"}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    required
+                    className="pr-10"
+                  />
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    className="absolute inset-y-0 right-0 flex items-center pr-3 text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200 transition-colors cursor-pointer"
+                    onClick={() => setIsPasswordVisible(!isPasswordVisible)}
+                  >
+                    {isPasswordVisible ? <EyeOff size={17} /> : <Eye size={17} />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="pt-0.5 pb-1">
+                <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(e) => setRememberMe(e.target.checked)}
+                    className="w-4 h-4 rounded border-slate-300 text-[#003153] focus:ring-[#003153]"
+                  />
+                  <span className="text-xs text-slate-600 dark:text-zinc-400">Remember me</span>
+                </label>
+              </div>
+
+              <button
+                type="submit"
+                disabled={isLoading}
+                className="w-full h-11 rounded-lg bg-[#003153] hover:bg-[#00243D] dark:bg-sky-500 dark:hover:bg-sky-600 text-white font-bold text-sm shadow-sm transition-all cursor-pointer disabled:opacity-60"
+              >
+                {isLoading ? "Signing in..." : "Sign In"}
+              </button>
+            </form>
+
+            <p className="mt-6 text-center text-xs text-slate-500 dark:text-zinc-400">
+              Don&apos;t have an account?{" "}
+              <a
+                href="/contact"
+                onClick={(e) => {
+                  e.preventDefault();
+                  window.history.pushState(null, "", "/contact");
+                  window.dispatchEvent(new PopStateEvent("popstate"));
+                }}
+                className="font-semibold text-[#0284C7] dark:text-sky-400 hover:underline"
+              >
+                Register your business
               </a>
+            </p>
+
+            <div className="my-5 flex items-center gap-3">
+              <span className="flex-1 h-px bg-slate-200 dark:bg-zinc-800" />
+              <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">OR</span>
+              <span className="flex-1 h-px bg-slate-200 dark:bg-zinc-800" />
             </div>
 
-            {/* Sign In Button */}
             <button
-              type="submit"
-              disabled={isLoading}
-              className="w-full bg-black hover:bg-neutral-800 dark:bg-white dark:hover:bg-gray-100 text-white dark:text-black font-semibold py-3 px-4 rounded-xl transition-all duration-200 shadow-md text-sm cursor-pointer disabled:opacity-50"
+              type="button"
+              onClick={() => {
+                window.history.pushState(null, "", "/staff");
+                window.dispatchEvent(new PopStateEvent("popstate"));
+              }}
+              className="w-full h-11 rounded-lg border border-slate-200 dark:border-zinc-700 hover:bg-slate-50 dark:hover:bg-zinc-900 text-slate-800 dark:text-zinc-100 font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
-              {isLoading ? "Signing in..." : "Sign In"}
+              <Briefcase size={15} className="text-[#003153] dark:text-sky-400" />
+              <span>Open Staff Portal</span>
             </button>
-          </form>
-        </div>
+          </div>
+        </section>
       </div>
     </div>
   );
