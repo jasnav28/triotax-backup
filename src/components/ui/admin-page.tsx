@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Shield, Lock, User, ArrowRight, LayoutDashboard, Users, Settings, LogOut, UserPlus, FileCheck, X, Trash2, ExternalLink, RefreshCw, CheckCircle2, AlertCircle, Megaphone, Play, Pause, Plus, Image as ImageIcon, Link as LinkIcon, Database, Download, Upload, FileText, HardDrive, Search, Target, TrendingUp, ChevronDown, ChevronRight, UserCheck, Briefcase, Crosshair, Bell } from "lucide-react";
+import { Shield, Lock, User, ArrowRight, LayoutDashboard, Users, Settings, LogOut, UserPlus, FileCheck, X, Trash2, ExternalLink, RefreshCw, CheckCircle2, AlertCircle, Megaphone, Play, Pause, Plus, Image as ImageIcon, Link as LinkIcon, Database, Download, Upload, FileText, HardDrive, Search, Target, TrendingUp, ChevronDown, ChevronRight, UserCheck, Briefcase, Crosshair, Bell, Receipt } from "lucide-react";
 import { ThemeToggle } from "@/app/components/ui/theme-toggle";
 import { getAdsConfig, DEFAULT_ADS, AdItem } from "@/components/ui/scrolling-ad-banner";
 import { AdminMarketingData } from "@/components/ui/admin-marketing-data";
 import { AdminStaffProgress } from "@/components/ui/admin-staff-progress";
 import { AdminStaffTargets } from "@/components/ui/admin-staff-targets";
 import { AdminStaffNotifications } from "@/components/ui/admin-staff-notifications";
+import { SignInCard } from "@/components/ui/travel-connect-signin-1";
+import { AdminUsersSalesGst } from "@/components/ui/admin-users-sales-gst";
 
 interface AdminPageProps {
   isAdminAuth: boolean;
@@ -42,7 +44,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ isAdminAuth, onLogin, onLo
   };
 
   useEffect(() => {
-    if (["create-user", "gst-tracking", "manage-users", "data-backup"].includes(activeTab)) {
+    if (["create-user", "gst-tracking", "users-sales-gst", "manage-users", "data-backup"].includes(activeTab)) {
       setExpandedGroups((prev) => ({ ...prev, "end-clients": true }));
     } else if (["staff-accounts", "staff-progress", "staff-targets", "marketing-data", "staff-notifications"].includes(activeTab)) {
       setExpandedGroups((prev) => ({ ...prev, staff: true }));
@@ -576,73 +578,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({ isAdminAuth, onLogin, onLo
 
   if (!isAdminAuth) {
     return (
-      <div className="min-h-screen w-full flex items-center justify-center bg-gray-50 dark:bg-zinc-950 p-4">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="w-full max-w-md bg-white dark:bg-zinc-900 rounded-2xl shadow-xl overflow-hidden border border-gray-100 dark:border-zinc-800"
-        >
-          <div className="bg-slate-900 dark:bg-zinc-950 p-8 text-center border-b border-slate-800 dark:border-zinc-800">
-            <div className="mx-auto w-16 h-16 bg-slate-800 dark:bg-zinc-900 rounded-full flex items-center justify-center mb-4 border border-slate-700 dark:border-zinc-700">
-              <Shield className="text-blue-400 h-8 w-8" />
-            </div>
-            <h1 className="text-2xl font-bold text-white">Admin Portal</h1>
-            <p className="text-slate-400 text-sm mt-2">Restricted access area</p>
-          </div>
-          
-          <div className="p-8">
-            <form onSubmit={handleLogin} className="space-y-5">
-              {error && (
-                <div className="bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-400 text-sm p-3 rounded-lg border border-red-100 dark:border-red-800 text-center">
-                  {error}
-                </div>
-              )}
-              
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Username</label>
-                <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                    <User className="h-5 w-5 text-gray-400" />
-                  </div>
-                  <input
-                    type="text"
-                    required
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    className="block w-full pl-10 pr-3 py-2 border border-gray-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-zinc-400 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
-                    placeholder="Enter username"
-                  />
-                </div>
-              </div>
-              
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Password</label>
-                <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                    <Lock className="h-5 w-5 text-gray-400" />
-                  </div>
-                  <input
-                    type="password"
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="block w-full pl-10 pr-3 py-2 border border-gray-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-zinc-400 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
-                    placeholder="Enter password"
-                  />
-                </div>
-              </div>
-              
-              <button
-                type="submit"
-                className="w-full flex items-center justify-center gap-2 bg-slate-900 hover:bg-slate-800 text-white py-2.5 rounded-lg transition-colors font-medium"
-              >
-                Access Portal
-                <ArrowRight className="h-4 w-4" />
-              </button>
-            </form>
-          </div>
-        </motion.div>
-      </div>
+      <SignInCard
+        variant="admin"
+        onCustomLogin={(u, p) => {
+          const success = onLogin(p, u);
+          return success
+            ? { ok: true }
+            : { ok: false, error: "Invalid credentials. Try admin / admin123" };
+        }}
+      />
     );
   }
 
@@ -1284,6 +1228,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({ isAdminAuth, onLogin, onLo
         return <AdminMarketingData />;
       case "staff-notifications":
         return <AdminStaffNotifications />;
+      case "users-sales-gst":
+        return <AdminUsersSalesGst users={users} getCleanApiUrl={getCleanApiUrl} />;
       case "settings":
         return renderSystemSettings();
       default:
@@ -1434,8 +1380,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({ isAdminAuth, onLogin, onLo
   const endClientItems = [
     { id: "create-user", label: "1. Create User", icon: UserPlus },
     { id: "gst-tracking", label: "2. Compliance Tracker", icon: FileCheck },
-    { id: "manage-users", label: "3. Manage Users", icon: Users },
-    { id: "data-backup", label: "4. Data Backup", icon: Database },
+    { id: "users-sales-gst", label: "3. Users sales GST", icon: Receipt },
+    { id: "manage-users", label: "4. Manage Users", icon: Users },
+    { id: "data-backup", label: "5. Data Backup", icon: Database },
   ];
 
   const staffItems = [
@@ -1454,6 +1401,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({ isAdminAuth, onLogin, onLo
         return "End Clients / Create User";
       case "gst-tracking":
         return "End Clients / Compliance Tracker";
+      case "users-sales-gst":
+        return "End Clients / Users sales GST";
       case "manage-users":
         return "End Clients / Manage Users";
       case "data-backup":

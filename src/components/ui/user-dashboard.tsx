@@ -111,6 +111,7 @@ import {
   ComplianceReports,
 } from "./compliance-module";
 import { DocsOverview, DocsCategoryView } from "./docs-module";
+import { computeGstSplit, round2 } from "./gst-utils";
 import jsPDF from "jspdf";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Cell, PieChart, Pie, Legend } from "recharts";
 
@@ -502,6 +503,9 @@ export interface InvoiceRecord {
   pdfUrl?: string;
   poNumber?: string;
   reverseCharge: boolean;
+  isInterState?: boolean;
+  taxableTotal?: number;
+  gstRate?: number;
   supplyType: "Intra-State (CGST + SGST)" | "Inter-State (IGST)";
   items: Array<{
     id: number;
@@ -964,9 +968,9 @@ export const buildInvoicePdf = (data: InvoicePdfData, profile: CompanyProfile): 
   const taxTotal = data.items.reduce((s, it) => s + (Number(it.taxAmount) || 0), 0);
   const grandTotal = taxableTotal + taxTotal;
   const isInter = /inter/i.test(data.supplyType || "");
-  const cgst = isInter ? 0 : taxTotal / 2;
-  const sgst = isInter ? 0 : taxTotal / 2;
-  const igst = isInter ? taxTotal : 0;
+  const cgst = isInter ? 0 : round2(taxTotal / 2);
+  const sgst = isInter ? 0 : round2(taxTotal - cgst);
+  const igst = isInter ? round2(taxTotal) : 0;
 
   const totalsW = 80;
   const totalsX = M + W - totalsW;
@@ -1121,6 +1125,14 @@ export interface CreditDebitNoteRecord {
   grandTotal: number;
   status: "Issued" | "Adjusted" | "Refunded";
   notes?: string;
+  isInterState?: boolean;
+  gstRate?: number;
+  taxableValue?: number;
+  cgst?: number;
+  sgst?: number;
+  igst?: number;
+  placeOfSupply?: string;
+  customerGstin?: string;
 }
 
 interface UserDashboardProps {
@@ -1593,6 +1605,8 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({ onLogout, username
   const [invoiceTerms, setInvoiceTerms] = useState<InvoiceRecord["paymentTerms"]>("Net 30");
   const [invoicePoNumber, setInvoicePoNumber] = useState("");
   const [invoiceReverseCharge, setInvoiceReverseCharge] = useState(false);
+  // Explicit manual Same State (false) / Different State (true) toggle matching exact GST rules
+  const [invoiceIsInterState, setInvoiceIsInterState] = useState<boolean>(false);
   const [invoiceItems, setInvoiceItems] = useState([
     { id: 1, itemId: 1, description: "", hsnSac: "", quantity: 1, price: "" as any, discount: 0, gstRate: 18 }
   ]);
@@ -1863,14 +1877,14 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({ onLogout, username
     try {
       const client = getStudioClient();
       const clientAny = client as any;
-      const isInter = isInterStateSupply(client.placeOfSupply || "Tamil Nadu", companyProfile.state);
+      const isInter = invoiceIsInterState;
       const items = invoiceItems.map(it => {
         const price = typeof it.price === "number" ? it.price : (parseFloat(String(it.price)) || 0);
         const qty = typeof it.quantity === "number" ? it.quantity : (parseFloat(String(it.quantity)) || 1);
         const disc = typeof it.discount === "number" ? it.discount : (parseFloat(String(it.discount)) || 0);
         const taxable = Math.max(0, qty * price - disc);
         const gstRate = Number(it.gstRate) || 0;
-        const tax = (taxable * gstRate) / 100;
+        const split = computeGstSplit(taxable, gstRate, isInter);
         return {
           description: it.description || "",
           hsnSac: it.hsnSac || "",
@@ -1878,9 +1892,9 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({ onLogout, username
           price,
           discount: disc,
           gstRate,
-          taxableAmount: taxable,
-          taxAmount: tax,
-          total: taxable + tax
+          taxableAmount: split.taxableAmount,
+          taxAmount: split.tax,
+          total: split.total
         };
       });
       const invoiceNumber = `IN${(invoiceDateInput || toIsoDateLocal(new Date())).replace(/-/g, "")}${String(companyProfile.numberingConfig.invoiceNext).padStart(5, "0")}${billForPreviousMonth ? "P" : ""}`;
@@ -2823,7 +2837,7 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
           phone: selectedCustomer.phone
         }
       : (clients.find(c => c.id === invoiceClientId) || clients[0] || defaultFallbackClient);
-    const isInter = isInterStateSupply(client.placeOfSupply, companyProfile.state);
+    const isInter = invoiceIsInterState;
 
     let subtotal = 0;
     let totalDiscount = 0;
@@ -2832,40 +2846,39 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
     let igstTotal = 0;
 
     const computedItems = invoiceItems.map((it, idx) => {
-      const taxable = (it.quantity * it.price) - it.discount;
-      subtotal += (it.quantity * it.price);
-      totalDiscount += it.discount;
+      const qty = Number(it.quantity) || 0;
+      const price = Number(it.price) || 0;
+      const disc = Number(it.discount) || 0;
+      const lineGross = qty * price;
+      const taxable = Math.max(0, lineGross - disc);
+      subtotal += lineGross;
+      totalDiscount += disc;
 
-      const taxAmount = (taxable * it.gstRate) / 100;
-      let cgst = 0, sgst = 0, igst = 0;
-      if (isInter) {
-        igst = taxAmount;
-        igstTotal += taxAmount;
-      } else {
-        cgst = taxAmount / 2;
-        sgst = taxAmount / 2;
-        cgstTotal += cgst;
-        sgstTotal += sgst;
-      }
+      const split = computeGstSplit(taxable, Number(it.gstRate) || 0, isInter);
+      cgstTotal = round2(cgstTotal + split.cgst);
+      sgstTotal = round2(sgstTotal + split.sgst);
+      igstTotal = round2(igstTotal + split.igst);
 
       return {
         id: it.id || idx + 1,
         description: it.description,
         hsnSac: it.hsnSac,
-        quantity: it.quantity,
-        price: it.price,
-        discount: it.discount,
-        gstRate: it.gstRate,
-        taxableAmount: taxable,
-        cgstAmount: cgst,
-        sgstAmount: sgst,
-        igstAmount: igst,
-        total: taxable + taxAmount
+        quantity: qty,
+        price,
+        discount: disc,
+        gstRate: Number(it.gstRate) || 0,
+        taxableAmount: split.taxableAmount,
+        cgstAmount: split.cgst,
+        sgstAmount: split.sgst,
+        igstAmount: split.igst,
+        total: split.total
       };
     });
 
-    const taxTotal = cgstTotal + sgstTotal + igstTotal;
-    const grandTotal = subtotal - totalDiscount + taxTotal;
+    const taxableTotal = round2(Math.max(0, subtotal - totalDiscount));
+    const taxTotal = round2(cgstTotal + sgstTotal + igstTotal);
+    const grandTotal = round2(taxableTotal + taxTotal);
+    const primaryGstRate = computedItems.length > 0 ? computedItems[0].gstRate : 0;
     const nextInvNum = `IN${(invoiceDateInput || toIsoDateLocal(new Date())).replace(/-/g, "")}${String(companyProfile.numberingConfig.invoiceNext).padStart(5, "0")}${billForPreviousMonth ? "P" : ""}`;
 
     const daysToAdd = invoiceTerms === "Due on Receipt" ? 0 : invoiceTerms === "Net 15" ? 15 : invoiceTerms === "Net 45" ? 45 : invoiceTerms === "Net 60" ? 60 : 30;
@@ -2889,6 +2902,9 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
       billingPeriodTo: dueDate,
       poNumber: invoicePoNumber,
       reverseCharge: invoiceReverseCharge,
+      isInterState: isInter,
+      taxableTotal,
+      gstRate: primaryGstRate,
       supplyType: isInter ? "Inter-State (IGST)" : "Intra-State (CGST + SGST)",
       items: computedItems,
       subtotal,
@@ -3166,8 +3182,22 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
       email: "",
       phone: ""
     };
-    const tax = Math.round(amt * 0.18);
-    const grand = amt + tax;
+    const isInterNote = matchedInv
+      ? (typeof matchedInv.isInterState === "boolean"
+          ? matchedInv.isInterState
+          : /inter/i.test(String(matchedInv.supplyType || "")))
+      : false;
+    const invTaxable = matchedInv ? Math.max(0, (Number(matchedInv.subtotal) || 0) - (Number(matchedInv.totalDiscount) || 0)) : 0;
+    const noteRate = matchedInv
+      ? (Number.isFinite(matchedInv.gstRate) && Number(matchedInv.gstRate) >= 0
+          ? Number(matchedInv.gstRate)
+          : invTaxable > 0
+          ? round2(((Number(matchedInv.taxTotal) || 0) / invTaxable) * 100)
+          : 18)
+      : 18;
+    const noteSplit = computeGstSplit(amt, noteRate, isInterNote);
+    const tax = noteSplit.tax;
+    const grand = noteSplit.total;
     const nextNoteNum = noteType === "Credit Note"
       ? `CN/26-27/${101 + creditDebitNotes.length}`
       : `DN/26-27/${101 + creditDebitNotes.length}`;
@@ -3185,7 +3215,15 @@ const [customExpenseCategory, setCustomExpenseCategory] = useState("");
       amount: amt,
       taxAmount: tax,
       grandTotal: grand,
-      status: "Issued"
+      status: "Issued",
+      isInterState: isInterNote,
+      gstRate: noteRate,
+      taxableValue: noteSplit.taxableAmount,
+      cgst: noteSplit.cgst,
+      sgst: noteSplit.sgst,
+      igst: noteSplit.igst,
+      placeOfSupply: matchedInv?.placeOfSupply || client.placeOfSupply || companyProfile.state || "",
+      customerGstin: matchedInv?.clientGstin || client.gstin || "URP",
     };
 
     const updated = [newNote, ...creditDebitNotes];
@@ -4851,29 +4889,120 @@ case "sales":
                           </div>
                         </div>
 
-                        {/* Auto Tax Rule Banner */}
-                        <div className="p-3 bg-blue-50/70 dark:bg-blue-950/30 rounded-xl border border-blue-100 dark:border-blue-900/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                          <div>
-                            <span className="font-bold text-slate-800 dark:text-white">Auto Tax Detection: </span>
-                            <span className="font-semibold text-blue-600 dark:text-blue-400">
-                              {isInterStateSupply(clients.find(c => c.id === invoiceClientId)?.placeOfSupply || "Tamil Nadu", companyProfile.state)
-                                ? "Inter-State Supply (100% IGST Applicable)"
-                                : "Intra-State Supply (50% CGST + 50% SGST Split)"}
-                            </span>
-                            <span className="text-slate-400 text-[11px] block sm:inline sm:ml-2">
-                              (Seller: {companyProfile.state} → Buyer: {clients.find(c => c.id === invoiceClientId)?.placeOfSupply || "Tamil Nadu"})
-                            </span>
-                          </div>
-                          <label className="flex items-center gap-1.5 font-medium cursor-pointer text-slate-700 dark:text-zinc-300 flex-shrink-0">
-                            <input
-                              type="checkbox"
-                              checked={invoiceReverseCharge}
-                              onChange={(e) => setInvoiceReverseCharge(e.target.checked)}
-                              className="rounded"
-                            />
-                            <span>Reverse Charge (RCM)?</span>
-                          </label>
-                        </div>
+                        {/* Explicit Same State / Different State GST Toggle + Live Split Preview */}
+                        {(() => {
+                          const liveItemsCalc = invoiceItems.reduce(
+                            (acc, it) => {
+                              const qty = Number(it.quantity) || 0;
+                              const price = Number(it.price) || 0;
+                              const disc = Number(it.discount) || 0;
+                              const taxable = Math.max(0, qty * price - disc);
+                              const split = computeGstSplit(taxable, Number(it.gstRate) || 0, invoiceIsInterState);
+                              acc.taxable = round2(acc.taxable + split.taxableAmount);
+                              acc.cgst = round2(acc.cgst + split.cgst);
+                              acc.sgst = round2(acc.sgst + split.sgst);
+                              acc.igst = round2(acc.igst + split.igst);
+                              acc.total = round2(acc.total + split.total);
+                              return acc;
+                            },
+                            { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 }
+                          );
+                          const previewRate = Number(invoiceItems[0]?.gstRate) || 0;
+                          return (
+                            <div className="p-3.5 bg-blue-50/70 dark:bg-blue-950/30 rounded-xl border border-blue-200/80 dark:border-blue-900/60 space-y-3 text-xs">
+                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                                <div>
+                                  <span className="font-bold text-slate-900 dark:text-white block">
+                                    GST Supply Type (Place of Supply)
+                                  </span>
+                                  <span className="text-[11px] font-semibold text-blue-700 dark:text-blue-300">
+                                    {invoiceIsInterState
+                                      ? "Different state: IGST only"
+                                      : "Same state: CGST + SGST"}
+                                  </span>
+                                </div>
+
+                                <div className="inline-flex rounded-lg border border-blue-200 dark:border-blue-800 bg-white dark:bg-zinc-900 p-0.5 shadow-2xs">
+                                  <button
+                                    type="button"
+                                    onClick={() => setInvoiceIsInterState(false)}
+                                    className={`px-3 py-1.5 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                                      !invoiceIsInterState
+                                        ? "bg-[#003153] text-white shadow-xs"
+                                        : "text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800"
+                                    }`}
+                                  >
+                                    Same State
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setInvoiceIsInterState(true)}
+                                    className={`px-3 py-1.5 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                                      invoiceIsInterState
+                                        ? "bg-amber-600 text-white shadow-xs"
+                                        : "text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800"
+                                    }`}
+                                  >
+                                    Different State
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-blue-200/60 dark:border-blue-900/50 text-[11px]">
+                                <div>
+                                  <span className="text-slate-500 dark:text-zinc-400 block">Taxable Value</span>
+                                  <span className="font-bold text-slate-900 dark:text-white tabular-nums">
+                                    ₹{liveItemsCalc.taxable.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                                  </span>
+                                </div>
+                                {!invoiceIsInterState ? (
+                                  <>
+                                    <div>
+                                      <span className="text-slate-500 dark:text-zinc-400 block">CGST ({(previewRate / 2).toFixed(1)}%)</span>
+                                      <span className="font-bold text-blue-700 dark:text-blue-400 tabular-nums">
+                                        ₹{liveItemsCalc.cgst.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                                      </span>
+                                    </div>
+                                    <div>
+                                      <span className="text-slate-500 dark:text-zinc-400 block">SGST ({(previewRate / 2).toFixed(1)}%)</span>
+                                      <span className="font-bold text-indigo-700 dark:text-indigo-400 tabular-nums">
+                                        ₹{liveItemsCalc.sgst.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                                      </span>
+                                    </div>
+                                  </>
+                                ) : (
+                                  <div className="sm:col-span-2">
+                                    <span className="text-slate-500 dark:text-zinc-400 block">IGST ({previewRate}%)</span>
+                                    <span className="font-bold text-amber-700 dark:text-amber-400 tabular-nums">
+                                      ₹{liveItemsCalc.igst.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                                    </span>
+                                  </div>
+                                )}
+                                <div className="sm:text-right">
+                                  <span className="text-slate-500 dark:text-zinc-400 block">Grand Total</span>
+                                  <span className="font-extrabold text-slate-900 dark:text-white tabular-nums">
+                                    ₹{liveItemsCalc.total.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center justify-between pt-1">
+                                <span className="text-[10.5px] text-slate-400">
+                                  Seller: {companyProfile.state || "—"} → Buyer: {clients.find(c => c.id === invoiceClientId)?.placeOfSupply || (invoiceIsInterState ? "Other State" : companyProfile.state || "—")}
+                                </span>
+                                <label className="flex items-center gap-1.5 font-medium cursor-pointer text-slate-700 dark:text-zinc-300 flex-shrink-0">
+                                  <input
+                                    type="checkbox"
+                                    checked={invoiceReverseCharge}
+                                    onChange={(e) => setInvoiceReverseCharge(e.target.checked)}
+                                    className="rounded"
+                                  />
+                                  <span>Reverse Charge (RCM)?</span>
+                                </label>
+                              </div>
+                            </div>
+                          );
+                        })()}
 
                         {/* Ship To Same as Bill To Toggle */}
                         <div className="pt-2 border-t border-slate-100 dark:border-zinc-800 space-y-2">

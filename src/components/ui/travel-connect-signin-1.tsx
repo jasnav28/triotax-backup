@@ -27,9 +27,14 @@ const Input = ({ className = "", ...props }: InputProps) => {
 
 export const SignInCard = ({
   onLogin,
+  variant = "user",
+  onCustomLogin,
 }: {
   onLogin?: (username: string, password: string) => void;
+  variant?: "user" | "admin";
+  onCustomLogin?: (username: string, password: string) => { ok: boolean; error?: string };
 }) => {
+  const isAdminVariant = variant === "admin";
   const [isPasswordVisible, setIsPasswordVisible] = useState(false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -41,8 +46,17 @@ export const SignInCard = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!username || !password) return;
-    setIsLoading(true);
     setErrorMsg("");
+
+    if (onCustomLogin) {
+      const result = onCustomLogin(username, password);
+      if (!result.ok) {
+        setErrorMsg(result.error || "Invalid username or password");
+      }
+      return;
+    }
+
+    setIsLoading(true);
     try {
       const getCleanApiUrl = (endpoint: string) => {
         let base = (import.meta as any).env?.VITE_API_URL || "https://triotax-backend-production.up.railway.app";
@@ -209,11 +223,27 @@ export const SignInCard = ({
           </button>
 
           <div className="w-full max-w-[380px]">
+            {isAdminVariant && (
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#003153]/10 dark:bg-sky-500/15 text-[#003153] dark:text-sky-300 text-[10px] font-bold uppercase tracking-wider mb-3">
+                <ShieldCheck size={12} />
+                <span>Admin Portal</span>
+              </div>
+            )}
             <h2 className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-slate-900 dark:text-white">
-              Welcome <span className="text-[#0284C7] dark:text-sky-400">Back!</span>
+              {isAdminVariant ? (
+                <>
+                  Admin <span className="text-[#0284C7] dark:text-sky-400">Sign In</span>
+                </>
+              ) : (
+                <>
+                  Welcome <span className="text-[#0284C7] dark:text-sky-400">Back!</span>
+                </>
+              )}
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 dark:text-zinc-400 mt-1.5 mb-7">
-              Enter your credentials to access your account.
+              {isAdminVariant
+                ? "Restricted access area for authorized administrators."
+                : "Enter your credentials to access your account."}
             </p>
 
             {errorMsg && (
@@ -228,14 +258,14 @@ export const SignInCard = ({
                   htmlFor="username"
                   className="block text-xs font-bold text-slate-800 dark:text-zinc-200 mb-1.5"
                 >
-                  Username / Email
+                  {isAdminVariant ? "Admin Username" : "Username / Email"}
                 </label>
                 <Input
                   id="username"
                   type="text"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder="name@example.com"
+                  placeholder={isAdminVariant ? "Enter admin username" : "name@example.com"}
                   required
                 />
               </div>
@@ -294,42 +324,66 @@ export const SignInCard = ({
                 disabled={isLoading}
                 className="w-full h-11 rounded-lg bg-[#003153] hover:bg-[#00243D] dark:bg-sky-500 dark:hover:bg-sky-600 text-white font-bold text-sm shadow-sm transition-all cursor-pointer disabled:opacity-60"
               >
-                {isLoading ? "Signing in..." : "Sign In"}
+                {isLoading ? "Signing in..." : isAdminVariant ? "Access Admin Portal" : "Sign In"}
               </button>
             </form>
 
-            <p className="mt-6 text-center text-xs text-slate-500 dark:text-zinc-400">
-              Don&apos;t have an account?{" "}
-              <a
-                href="/contact"
-                onClick={(e) => {
-                  e.preventDefault();
-                  window.history.pushState(null, "", "/contact");
-                  window.dispatchEvent(new PopStateEvent("popstate"));
-                }}
-                className="font-semibold text-[#0284C7] dark:text-sky-400 hover:underline"
-              >
-                Register your business
-              </a>
-            </p>
+            {isAdminVariant ? (
+              <>
+                <div className="my-5 flex items-center gap-3">
+                  <span className="flex-1 h-px bg-slate-200 dark:bg-zinc-800" />
+                  <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">OR</span>
+                  <span className="flex-1 h-px bg-slate-200 dark:bg-zinc-800" />
+                </div>
 
-            <div className="my-5 flex items-center gap-3">
-              <span className="flex-1 h-px bg-slate-200 dark:bg-zinc-800" />
-              <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">OR</span>
-              <span className="flex-1 h-px bg-slate-200 dark:bg-zinc-800" />
-            </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    window.history.pushState(null, "", "/login");
+                    window.dispatchEvent(new PopStateEvent("popstate"));
+                  }}
+                  className="w-full h-11 rounded-lg border border-slate-200 dark:border-zinc-700 hover:bg-slate-50 dark:hover:bg-zinc-900 text-slate-800 dark:text-zinc-100 font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <Building2 size={15} className="text-[#003153] dark:text-sky-400" />
+                  <span>Go to Business Login</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <p className="mt-6 text-center text-xs text-slate-500 dark:text-zinc-400">
+                  Don&apos;t have an account?{" "}
+                  <a
+                    href="/contact"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      window.history.pushState(null, "", "/contact");
+                      window.dispatchEvent(new PopStateEvent("popstate"));
+                    }}
+                    className="font-semibold text-[#0284C7] dark:text-sky-400 hover:underline"
+                  >
+                    Register your business
+                  </a>
+                </p>
 
-            <button
-              type="button"
-              onClick={() => {
-                window.history.pushState(null, "", "/staff");
-                window.dispatchEvent(new PopStateEvent("popstate"));
-              }}
-              className="w-full h-11 rounded-lg border border-slate-200 dark:border-zinc-700 hover:bg-slate-50 dark:hover:bg-zinc-900 text-slate-800 dark:text-zinc-100 font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
-            >
-              <Briefcase size={15} className="text-[#003153] dark:text-sky-400" />
-              <span>Open Staff Portal</span>
-            </button>
+                <div className="my-5 flex items-center gap-3">
+                  <span className="flex-1 h-px bg-slate-200 dark:bg-zinc-800" />
+                  <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">OR</span>
+                  <span className="flex-1 h-px bg-slate-200 dark:bg-zinc-800" />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    window.history.pushState(null, "", "/staff");
+                    window.dispatchEvent(new PopStateEvent("popstate"));
+                  }}
+                  className="w-full h-11 rounded-lg border border-slate-200 dark:border-zinc-700 hover:bg-slate-50 dark:hover:bg-zinc-900 text-slate-800 dark:text-zinc-100 font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <Briefcase size={15} className="text-[#003153] dark:text-sky-400" />
+                  <span>Open Staff Portal</span>
+                </button>
+              </>
+            )}
           </div>
         </section>
       </div>
